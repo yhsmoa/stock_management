@@ -1,6 +1,6 @@
 /* ================================================================
    OutboundPrepModal — 개인주문 [출고준비] 배정 원천 선택
-   - 쉽먼트 박스: ft_shipments 체크 리스트 (created_at 31일 이내, 여러 개 선택 가능)
+   - 쉽먼트 박스: ft_shipments 체크 리스트 (출고일 31일 이내 · 출고번호 · 출고일 표시, 여러 개 선택 가능)
    - 재고 박스  : [재고 사용] 체크 + 방식 (재고 전체 / 재고 — 미주문건만)
    - 배정 순서는 쉽먼트 → 재고 (규칙은 services/outboundPrepService.ts)
    - 둘 중 하나 이상 골라야 [준비] 가 켜진다
@@ -52,7 +52,6 @@ const OutboundPrepModal: React.FC<Props> = ({ isOpen, options, stockSummary, loa
 
   if (!isOpen) return null
 
-  const fmt = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
   const toggle = (id: string) => {
     setChecked((prev) => {
       const next = new Set(prev)
@@ -66,7 +65,7 @@ const OutboundPrepModal: React.FC<Props> = ({ isOpen, options, stockSummary, loa
   const canConfirm = !loading && sourceCount > 0
   const confirm = () => {
     if (!canConfirm) return
-    // 화면 순서(최근 생성순)를 그대로 넘긴다 — Set 은 누른 순서라 매번 달라질 수 있다
+    // 화면 순서(최근 출고일순)를 그대로 넘긴다 — Set 은 누른 순서라 매번 달라질 수 있다
     onConfirm({
       shipmentIds: options.filter((o) => checked.has(o.id)).map((o) => o.id),
       stockMode: useStock ? stockMode : null,
@@ -105,7 +104,7 @@ const OutboundPrepModal: React.FC<Props> = ({ isOpen, options, stockSummary, loa
                     onChange={() => toggle(o.id)}
                   />
                   <span style={{ fontWeight: 500 }}>{o.shipment_no ?? '(번호없음)'}</span>
-                  {o.created_at && <span style={mutedText}> · {fmt(o.created_at)}</span>}
+                  <span style={mutedText}> · {o.date}</span>
                 </label>
               ))}
             </div>

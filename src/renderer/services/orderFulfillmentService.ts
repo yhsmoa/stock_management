@@ -6,6 +6,7 @@
    ================================================================ */
 
 import { orderSupabase, isOrderSupabaseConfigured } from './orderSupabase'
+import { kstDaysAgo } from '../utils/kstDate'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 const BATCH_SIZE = 100   // .in() URL 길이 제한 대응
@@ -517,7 +518,8 @@ export async function fetchCartQtyByBarcode(
 export interface ShipmentPickerOption {
   id: string
   shipment_no: string | null
-  created_at: string | null
+  /** 출고일 'yyyy-MM-dd' = 출고번호 끝 6자리 (1688-invoice supabase/shipment/006_shipment_date_from_no.sql) */
+  date: string
 }
 
 /** ft_shipment_details 행 (할당 + 엑셀용) */
@@ -538,22 +540,28 @@ export interface ShipmentDetailRow {
   shipment_type: string | null   // order_item_id → ft_order_items.shipment_type 조인 결과
 }
 
-/** 최근 N일(created_at 기준) 이내 shipment 목록 (created_at 내림차순) */
+/**
+ * 최근 N일(출고일 기준, 한국 날짜) 이내 shipment 목록 (출고일 내림차순)
+ *   출고일 = ft_shipments.date (출고번호 끝 6자리) — 1688-invoice · 구매 사이트와 같은 기준
+ *   같은 출고일 안에서는 [출고] 를 누른 순서(created_at) 최근 것부터, 마지막에 id 로 순서를 고정한다
+ */
 export async function fetchShipmentsWithin(
   orderUserId: string,
   days = 31,
 ): Promise<ShipmentPickerOption[]> {
   if (!isOrderSupabaseConfigured || !orderUserId) return []
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+  const since = kstDaysAgo(days)
 
   const out: ShipmentPickerOption[] = []
   let from = 0
   while (true) {
     const { data, error } = await (orderSupabase.from('ft_shipments') as any)
-      .select('id, shipment_no, created_at')
+      .select('id, shipment_no, date')
       .eq('user_id', orderUserId)
-      .gte('created_at', since)
+      .gte('date', since)
+      .order('date', { ascending: false })
       .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1)
     if (error) {
       console.error('[fetchShipmentsWithin]', error)
@@ -760,7 +768,10 @@ export async function fetchRecentShipments(
   const { data, error } = await (orderSupabase.from('ft_shipments') as any)
     .select('id, user_id, date, shipment_no')
     .eq('user_id', orderUserId)
+    // 같은 출고일이면 나중에 만든 쉽먼트가 먼저 — '최근 N건' 이 매번 같도록 id 까지
     .order('date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: true })
     .limit(limit)
 
   if (error) {

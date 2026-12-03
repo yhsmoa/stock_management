@@ -25,7 +25,7 @@ export const OUTBOUND_SHORTAGE_MARK = '추가★'
 export const STOCK_SOURCE_LABEL = '재고'
 /** 재고 행의 위치가 비어 있을 때 */
 const EMPTY_LOCATION_LABEL = '위치없음'
-/** 출고준비 모달의 쉽먼트 목록 기간 (일, created_at 기준) */
+/** 출고준비 모달의 쉽먼트 목록 기간 (일, 출고일 ft_shipments.date = 출고번호 끝 6자리 기준) */
 export const OUTBOUND_SHIPMENT_DAYS = 31
 /** 쉽먼트 상세 중 배정 대상 — 개인주문용 입고분만 (DIRECT/COUPANG 제외) */
 const PERSONAL_SHIPMENT_TYPE = 'PERSONAL'
