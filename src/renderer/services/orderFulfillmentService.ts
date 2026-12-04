@@ -734,6 +734,9 @@ export async function fetchFulfillmentHistory(
 /** shipment_type 드롭박스 옵션 */
 export type ShipmentType = 'COUPANG' | 'DIRECT' | 'PERSONAL'
 
+/** 모든 주문 유형 — 주문 모달 선택지 · 분석관리(유형 구분 없이 전체) */
+export const ALL_SHIPMENT_TYPES: readonly ShipmentType[] = ['COUPANG', 'DIRECT', 'PERSONAL']
+
 /** ft_shipments 행 (주문 모달 옵션용) */
 export interface ShipmentOption {
   id: string
@@ -801,20 +804,23 @@ export async function fetchRecentShipments(
  * - si_rg_items.barcode ↔ ft_order_items.barcode 매칭
  * - 모든 쿼리는 `orderUserId` 로 격리 (ft_users.id = si_users.order_user_id)
  *
- * @param barcodes                - rg_items 에서 추출한 barcode 배열
+ * @param barcodes                - rg_items 에서 추출한 barcode 배열.
+ *                                  null = 바코드로 거르지 않고 이 계정의 진행 중 주문 전부
+ *                                  (분석관리 — 바코드가 수만 개라 100개씩 나눠 묻는 것보다
+ *                                   진행 중 주문 수백 줄을 한 번에 받는 편이 훨씬 적은 요청이다)
  * @param includeTypes            - 포함할 shipment_type (모달에서 체크된 항목)
  * @param excludeShipmentIds      - 차감 제외할 출고 ID (모달에서 미체크된 출고일)
  * @param orderUserId             - ft_users.id — 필수
  * @returns Map<barcode, OrderDelta>
  */
 export async function fetchOrderDelta(
-  barcodes: string[],
+  barcodes: readonly string[] | null,
   includeTypes: ShipmentType[],
   excludeShipmentIds: string[],
   orderUserId: string,
 ): Promise<Map<string, OrderDelta>> {
   const result = new Map<string, OrderDelta>()
-  if (!isOrderSupabaseConfigured || !orderUserId || barcodes.length === 0) return result
+  if (!isOrderSupabaseConfigured || !orderUserId || barcodes?.length === 0) return result
 
   // ════════════════════════════════════════════════════════════════
   // (A) ft_order_items — PROCESSING + includeTypes 조회
@@ -822,6 +828,7 @@ export async function fetchOrderDelta(
   //     - status = 'PROCESSING'
   //     - shipment_type ∈ includeTypes (모달에서 선택한 유형)
   //     - barcode ∈ chunk  (si_rg_items.barcode ↔ ft_order_items.barcode)
+  //       barcodes 가 null 이면 바코드 조건 없이 한 번에 (chunk = null)
   // ════════════════════════════════════════════════════════════════
   type OrderItemRow = {
     id: string
@@ -836,16 +843,22 @@ export async function fetchOrderDelta(
     .map((t) => `shipment_type.ilike.${t}`)
     .join(',')
 
-  for (let i = 0; i < barcodes.length; i += BATCH_SIZE) {
-    const chunk = barcodes.slice(i, i + BATCH_SIZE)
+  const barcodeChunks: (readonly string[] | null)[] = []
+  if (barcodes === null) barcodeChunks.push(null)
+  else for (let i = 0; i < barcodes.length; i += BATCH_SIZE) barcodeChunks.push(barcodes.slice(i, i + BATCH_SIZE))
+
+  for (const chunk of barcodeChunks) {
     let from = 0
     while (true) {
-      const { data, error } = await (orderSupabase.from('ft_order_items') as any)
+      let query = (orderSupabase.from('ft_order_items') as any)
         .select('id, barcode, order_qty, set_seq')
         .eq('user_id', orderUserId)
         .eq('status', 'PROCESSING')
         .or(baseTypeOr)
-        .in('barcode', chunk)
+      if (chunk) query = query.in('barcode', chunk)
+      // 페이지를 넘겨 읽으므로 순서를 고정한다 (순서가 없으면 페이지 사이에 행이 겹치거나 빠질 수 있다)
+      const { data, error } = await query
+        .order('id', { ascending: true })
         .range(from, from + PAGE_SIZE - 1)
       if (error) {
         console.error('[fetchOrderDelta:ft_order_items]', error)

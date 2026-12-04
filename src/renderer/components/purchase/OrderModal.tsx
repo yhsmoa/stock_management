@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from 'react'
 import {
+  ALL_SHIPMENT_TYPES,
   fetchRecentShipments,
   fetchUserCarts,
   type ShipmentOption,
@@ -16,7 +17,6 @@ import {
 import { getOrderUserId } from '../../services/supabase'
 
 // ── 상수 ──────────────────────────────────────────────────────────
-const SHIPMENT_TYPES: ShipmentType[] = ['COUPANG', 'DIRECT', 'PERSONAL']
 const RECENT_SHIPMENT_LIMIT = 2
 
 // ── Props ─────────────────────────────────────────────────────────
@@ -179,7 +179,7 @@ export default function OrderModal({ isOpen, onClose, onApply }: OrderModalProps
             </span>
           </div>
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-            {SHIPMENT_TYPES.map((t) => (
+            {ALL_SHIPMENT_TYPES.map((t) => (
               <label key={t} className="order-modal-checkbox">
                 <input
                   type="checkbox"

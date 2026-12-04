@@ -155,7 +155,17 @@ const AnalysisManagement: React.FC = () => {
               marginBottom: '24px',
             }}
           >
-            <SummaryCard label="주문 (order_qty)" value={fmt(summary.orderQtyTotal)} accent={theme.colors.primary} />
+            {/* 주문 — 주문 DB 에서 바로 계산 (사입관리 [주문] › [적용] 값과 무관) */}
+            <SummaryCard
+              label="주문 (들어올 수량)"
+              value={summary.orderQty ? fmt(summary.orderQty.net) : '—'}
+              sub={
+                summary.orderQty
+                  ? `주문 ${fmt(summary.orderQty.order)} − 취소 ${fmt(summary.orderQty.cancel)} − 출고 ${fmt(summary.orderQty.outbound)} · 전체 유형`
+                  : `조회 실패: ${summary.orderError ?? '알 수 없는 오류'}`
+              }
+              accent={theme.colors.primary}
+            />
             <SummaryCard label="C.in (입고예정)" value={fmt(summary.cInTotal)} accent={theme.colors.info} />
             <SummaryCard label="C.재고 (주문가능)" value={fmt(summary.cStockTotal)} accent={theme.colors.info} />
             <SummaryCard label="창고 재고" value={fmt(summary.warehouseTotal)} accent={theme.colors.success} />
