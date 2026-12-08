@@ -14,7 +14,10 @@
 //   - 표시 (OutboundAlloc)
 //     · displayStr : 'SHHI261107 [HI-P-01 - 1] 재고 [A-01 - 1]' — 화면 전용, 출처별 묶음
 //     · boxStr     : '[HI-P-01 - 1, 재고 A-01 - 1]' — 출고엑셀 등록상품명 접두.
-//                    쉽먼트 박스 부분은 예전 형식 그대로, 재고 위치는 '재고 ' 를 붙여 구분한다
+//                    쉽먼트 박스 부분은 예전 형식 그대로, 재고 위치는 '재고 ' 를 붙여 구분한다.
+//                    쉽먼트를 2개 이상 골랐을 때만 박스 앞에 쉽먼트 표시를 붙인다
+//                    ('[1202 HI-P-01 - 1, 1206 HI-P-01 - 2]' — 박스 코드가 같아도 인쇄물에서
+//                    어느 쉽먼트인지 알 수 있게. shipmentBoxTags)
 // ═══════════════════════════════════════════════════════════════════
 
 import type { ShipmentDetailRow, ShipmentType } from './orderFulfillmentService'
@@ -138,6 +141,28 @@ interface AllocPart {
 
 const normBarcode = (v: string | null | undefined) => (v ?? '').trim()
 
+const normShipmentNo = (v: string | null | undefined) => (v ?? '').trim()
+
+/** 쉽먼트 짧은 표시 — 출고번호 끝 6자리(YYMMDD) 중 월일 4자리 */
+const SHIPMENT_TAG_PATTERN = /(\d{4})$/
+
+/**
+ * 쉽먼트 번호 → boxStr 에서 박스 코드 앞에 붙일 표시.
+ *   - 고른 쉽먼트가 1개 이하면 빈 Map (표시 없음 — 예전 형식 그대로)
+ *   - 2개 이상이면 번호 끝 월일 4자리('SHHI261202' → '1202').
+ *     끝이 숫자 4자리가 아닌 번호가 있거나 짧은 표시가 서로 겹치면 전부 번호 전체를 쓴다
+ */
+function shipmentBoxTags(details: readonly ShipmentDetailRow[]): Map<string, string> {
+  const shipmentNos = Array.from(new Set(details.map(d => normShipmentNo(d.shipment_no)).filter(Boolean)))
+  const tags = new Map<string, string>()
+  if (shipmentNos.length < 2) return tags
+
+  const shortTags = shipmentNos.map(no => SHIPMENT_TAG_PATTERN.exec(no)?.[1] ?? null)
+  const useShort = shortTags.every(Boolean) && new Set(shortTags).size === shipmentNos.length
+  shipmentNos.forEach((no, i) => tags.set(no, useShort ? (shortTags[i] as string) : no))
+  return tags
+}
+
 /** 바코드 → 원천 단위 (priority → code 오름차순, 같으면 들어온 순서) */
 function groupByBarcode(units: Array<SourceUnit & { barcode: string }>): Map<string, SourceUnit[]> {
   const map = new Map<string, SourceUnit[]>()
@@ -214,6 +239,7 @@ export function allocateOutbound(input: OutboundAllocationInput): OutboundAlloca
   // ── ① 쉽먼트 입고분 (고른 유형만) ──
   const allowedTypes = new Set<string>(shipmentTypes)
   const shipmentAllocated = new Array<number>(shipmentDetails.length).fill(0)
+  const boxTags = shipmentBoxTags(shipmentDetails)
   const shipmentUnits = groupByBarcode(
     shipmentDetails.flatMap((d, idx) => {
       const barcode = normBarcode(d.barcode)
@@ -223,10 +249,10 @@ export function allocateOutbound(input: OutboundAllocationInput): OutboundAlloca
       return [{
         barcode,
         priority: SHIPMENT_TYPE_PRIORITY.get(type) ?? SHIPMENT_TYPE_PRIORITY.size,
-        group: (d.shipment_no ?? '').trim() || null,
+        group: normShipmentNo(d.shipment_no) || null,
         code: d.box_code ?? '',
         remaining: qty,
-        boxPrefix: '',
+        boxPrefix: boxTags.has(normShipmentNo(d.shipment_no)) ? `${boxTags.get(normShipmentNo(d.shipment_no))} ` : '',
         record: (n: number) => { shipmentAllocated[idx] += n },
       }]
     }),
