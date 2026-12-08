@@ -1,6 +1,8 @@
 // ═══════════════════════════════════════════════════════════════════
 // outboundPrepService — 개인주문 [출고준비] 배정 (순수 함수, DB 없음)
 //   - 주문(바코드 · 수량)에 ① 쉽먼트 입고분 → ② 재고(si_stocks) 순서로 배정한다
+//     · 쉽먼트 입고분은 모달에서 고른 유형(PERSONAL · DIRECT)만 — 기본 PERSONAL.
+//       같은 바코드에 둘 다 있으면 PERSONAL(개인주문용으로 산 물량)을 먼저 쓴다
 //     · 단계마다 주문 전체를 주문일 오름차순(선착순)으로 한 번씩 돈다 —
 //       쉽먼트를 모든 주문에 먼저 나눠 준 뒤 남은 수량에만 재고를 쓴다
 //     · 한 주문에 여러 박스 · 여러 위치를 나눠 쓸 수 있고, 모자라면 '추가★'
@@ -15,7 +17,7 @@
 //                    쉽먼트 박스 부분은 예전 형식 그대로, 재고 위치는 '재고 ' 를 붙여 구분한다
 // ═══════════════════════════════════════════════════════════════════
 
-import type { ShipmentDetailRow } from './orderFulfillmentService'
+import type { ShipmentDetailRow, ShipmentType } from './orderFulfillmentService'
 import type { Stock } from '../types/stock'
 
 // ── 상수 ──────────────────────────────────────────────────────────
@@ -27,8 +29,26 @@ export const STOCK_SOURCE_LABEL = '재고'
 const EMPTY_LOCATION_LABEL = '위치없음'
 /** 출고준비 모달의 쉽먼트 목록 기간 (일, 출고일 ft_shipments.date = 출고번호 끝 6자리 기준) */
 export const OUTBOUND_SHIPMENT_DAYS = 31
-/** 쉽먼트 상세 중 배정 대상 — 개인주문용 입고분만 (DIRECT/COUPANG 제외) */
-const PERSONAL_SHIPMENT_TYPE = 'PERSONAL'
+
+// ── 쉽먼트 유형 (배정에 쓸 입고분 — COUPANG 은 로켓그로스 입고분이라 대상이 아니다) ──
+export type OutboundShipmentType = Extract<ShipmentType, 'PERSONAL' | 'DIRECT'>
+
+/** 모달 표시 순서 = 같은 바코드에서 먼저 쓰는 순서 */
+export const OUTBOUND_SHIPMENT_TYPE_OPTIONS: { value: OutboundShipmentType; label: string }[] = [
+  { value: 'PERSONAL', label: 'PERSONAL' },
+  { value: 'DIRECT', label: 'DIRECT' },
+]
+
+/** 모달 기본값 — 열 때마다 이 값으로 */
+export const DEFAULT_OUTBOUND_SHIPMENT_TYPES: readonly OutboundShipmentType[] = ['PERSONAL']
+
+/** 유형 → 우선순위 (작을수록 먼저) */
+const SHIPMENT_TYPE_PRIORITY = new Map<string, number>(
+  OUTBOUND_SHIPMENT_TYPE_OPTIONS.map((o, idx) => [o.value, idx]),
+)
+
+/** DB 값은 대소문자가 섞일 수 있다 (shipmentTypeLabel 과 같은 기준) */
+const normShipmentType = (v: string | null | undefined) => (v ?? '').trim().toUpperCase()
 
 export type OutboundStockMode = 'all' | 'uncoveredOnly'
 
@@ -46,6 +66,8 @@ export const OUTBOUND_STOCK_MODE_OPTIONS: { value: OutboundStockMode; label: str
 /** 출고준비 모달에서 고른 값 — 쉽먼트 0개 이상 + 재고(null = 쓰지 않음). 둘 중 하나는 있어야 한다 */
 export interface OutboundPrepSelection {
   shipmentIds: string[]
+  /** 쉽먼트 입고분 중 배정에 쓸 유형 — 쉽먼트를 골랐으면 1개 이상 */
+  shipmentTypes: OutboundShipmentType[]
   stockMode: OutboundStockMode | null
 }
 
@@ -78,6 +100,8 @@ export interface OutboundAlloc {
 export interface OutboundAllocationInput {
   demands: readonly OutboundDemand[]
   shipmentDetails: readonly ShipmentDetailRow[]
+  /** 쉽먼트 입고분 중 배정에 쓸 유형 (이 밖의 유형은 배정하지 않는다) */
+  shipmentTypes: readonly OutboundShipmentType[]
   /** null = 재고를 쓰지 않음 */
   stock: { rows: readonly OutboundStockRow[]; mode: OutboundStockMode } | null
 }
@@ -92,6 +116,8 @@ export interface OutboundAllocationResult {
 
 // ── 내부: 배정 원천 단위 ──────────────────────────────────────────
 interface SourceUnit {
+  /** 같은 바코드 안에서 먼저 쓸 순서 (작을수록 먼저) — 쉽먼트 유형 우선순위, 재고는 0 */
+  priority: number
   /** 묶음 이름 — 쉽먼트 번호(없으면 null) · 재고는 STOCK_SOURCE_LABEL */
   group: string | null
   /** 박스 코드 · 재고 위치 */
@@ -112,7 +138,7 @@ interface AllocPart {
 
 const normBarcode = (v: string | null | undefined) => (v ?? '').trim()
 
-/** 바코드 → 원천 단위 (code 오름차순, 같으면 들어온 순서) */
+/** 바코드 → 원천 단위 (priority → code 오름차순, 같으면 들어온 순서) */
 function groupByBarcode(units: Array<SourceUnit & { barcode: string }>): Map<string, SourceUnit[]> {
   const map = new Map<string, SourceUnit[]>()
   for (const u of units) {
@@ -121,7 +147,7 @@ function groupByBarcode(units: Array<SourceUnit & { barcode: string }>): Map<str
     map.set(u.barcode, arr)
   }
   // Array.prototype.sort 는 안정 정렬 — code 가 같으면 입력 순서 유지
-  for (const arr of map.values()) arr.sort((a, b) => a.code.localeCompare(b.code))
+  for (const arr of map.values()) arr.sort((a, b) => a.priority - b.priority || a.code.localeCompare(b.code))
   return map
 }
 
@@ -183,17 +209,20 @@ function formatAlloc(rawParts: AllocPart[], shortageQty: number): OutboundAlloc 
 // ══════════════════════════════════════════════════════════════════
 
 export function allocateOutbound(input: OutboundAllocationInput): OutboundAllocationResult {
-  const { demands, shipmentDetails, stock } = input
+  const { demands, shipmentDetails, shipmentTypes, stock } = input
 
-  // ── ① 쉽먼트 입고분 ──
+  // ── ① 쉽먼트 입고분 (고른 유형만) ──
+  const allowedTypes = new Set<string>(shipmentTypes)
   const shipmentAllocated = new Array<number>(shipmentDetails.length).fill(0)
   const shipmentUnits = groupByBarcode(
     shipmentDetails.flatMap((d, idx) => {
       const barcode = normBarcode(d.barcode)
       const qty = d.quantity ?? 0
-      if (d.shipment_type !== PERSONAL_SHIPMENT_TYPE || !barcode || qty <= 0) return []
+      const type = normShipmentType(d.shipment_type)
+      if (!allowedTypes.has(type) || !barcode || qty <= 0) return []
       return [{
         barcode,
+        priority: SHIPMENT_TYPE_PRIORITY.get(type) ?? SHIPMENT_TYPE_PRIORITY.size,
         group: (d.shipment_no ?? '').trim() || null,
         code: d.box_code ?? '',
         remaining: qty,
@@ -212,6 +241,7 @@ export function allocateOutbound(input: OutboundAllocationInput): OutboundAlloca
       if (!barcode || qty <= 0) return []
       return [{
         barcode,
+        priority: 0,
         group: STOCK_SOURCE_LABEL,
         code: (s.location ?? '').trim() || EMPTY_LOCATION_LABEL,
         remaining: qty,

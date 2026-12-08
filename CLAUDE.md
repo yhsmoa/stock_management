@@ -124,7 +124,7 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 ### 개인주문 — [출고준비] 쉽먼트 + 재고 배정 (2026-11-15)
 `/personal-order` 표 위 [출고준비](예전 [입고준비]) → 모달에서 **쉽먼트**(ft_shipments 31일, 여러 개)와 **재고**(`si_stocks`, [재고 사용] + 방식)를 고른다 → 선택 탭의 취소 안 된 줄에 바코드 기준으로 배정해 상품정보 칸 앞에 표시 · [출고엑셀]. 화면 상태만 바꾸고 DB 에 쓰지 않는다.
 - **구조**: 규칙은 순수 함수 `services/outboundPrepService.ts`(`allocateOutbound`), 모달 `components/personal-order/OutboundPrepModal.tsx`, 조회·상태는 `usePersonalOrder`(`handleOutboundConfirm`). 재고는 `StockService.getAllocatableStocks`(수량 > 0, 실패 시 throw).
-- **순서**: 단계마다 주문 전체를 주문일 오름차순으로 돈다 — ① 쉽먼트 입고분(PERSONAL 만, 박스 코드 순)을 **모든 주문에 먼저** ② 남은 수량에 재고(위치 순). 한 주문이 여러 박스 · 위치를 나눠 쓰고 모자라면 `추가★`.
+- **순서**: 단계마다 주문 전체를 주문일 오름차순으로 돈다 — ① 쉽먼트 입고분(모달의 배정 유형 체크 — PERSONAL · DIRECT, 기본 PERSONAL 만 · 둘 다면 같은 바코드에서 PERSONAL 먼저, 그다음 박스 코드 순. COUPANG 은 대상 아님)을 **모든 주문에 먼저** ② 남은 수량에 재고(위치 순). 한 주문이 여러 박스 · 위치를 나눠 쓰고 모자라면 `추가★`.
 - **재고 방식**: `all` = 남은 수량 전부 / `uncoveredOnly`('재고 — 미주문건만') = 줄마다 `수량 − coveredUnits` 까지만. `coveredUnits` 는 `orderFulfillmentService.deriveFulfillmentState`(색 점 판정과 같은 함수) — 미주문 · 전량취소 = 0, 미발송 · 포장 · 출고 = 유효 수량(구매 − 취소, 일부 취소면 수량보다 작다), **카트(곧 주문됨) · 확인 필요(multi) = 수량**(재고를 쓰지 않음). fulfillment 를 아직 못 받았거나 실패했으면(`fulfillmentReady=false` — 모든 줄이 미주문으로 보임) 이 방식은 막는다.
 - **출고엑셀** (`출고준비(날짜).xlsx`): Delivery · 합배송 · shipment_list · 남은상품 + 재고를 썼으면 **재고출고**(배정된 재고 행: 로케이션 · 바코드 · 이름 · 재고 · 출고 · 잔여). 재고 수량은 줄이지 않는다 — 실제 출고 후 재고관리 [엑셀 추가] › 차감으로 맞춘다.
 - 주문 계정(`order_user_id`)이 없으면 쉽먼트 목록이 비고 재고만 고를 수 있다. 모달의 재고 요약은 페이지 진입 때 읽은 `stockMap` 이고, 배정은 [준비] 때 재고를 새로 읽는다.

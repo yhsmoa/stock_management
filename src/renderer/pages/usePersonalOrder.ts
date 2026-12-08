@@ -1221,8 +1221,9 @@ export function usePersonalOrder() {
   //   + 진행 중인 추가발송 줄(이미 송장이 나간 주문의 남은 수량) — 상품준비중 탭(또는 전체)일 때,
   //     배정 수량은 주문 수량이 아니라 남은 수량(extra_ship_qty)
   //   '재고 — 미주문건만' 의 줄별 상한 = 수량 − 중국 주문으로 채워지는 수량 (deriveFulfillmentState)
-  const handleOutboundConfirm = useCallback(async ({ shipmentIds, stockMode }: OutboundPrepSelection) => {
+  const handleOutboundConfirm = useCallback(async ({ shipmentIds, shipmentTypes, stockMode }: OutboundPrepSelection) => {
     if (shipmentIds.length === 0 && !stockMode) return
+    if (shipmentIds.length > 0 && shipmentTypes.length === 0) { alert('쉽먼트에서 배정할 유형(PERSONAL · DIRECT)을 하나 이상 골라 주세요.'); return }
     const { userId, orderUserId } = getUserInfo()
     if (shipmentIds.length > 0 && !orderUserId) { alert('주문 계정(order_user_id)이 없습니다.'); return }
     if (stockMode && !userId) { alert('로그인 정보를 확인해 주세요.'); return }
@@ -1268,6 +1269,7 @@ export function usePersonalOrder() {
       const result = allocateOutbound({
         demands,
         shipmentDetails: details,
+        shipmentTypes,
         stock: stockMode ? { rows: stockRows, mode: stockMode } : null,
       })
 
