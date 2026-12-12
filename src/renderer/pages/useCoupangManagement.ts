@@ -777,6 +777,7 @@ export function useCoupangManagement() {
     const info = labelInfoByBarcode === 'failed' ? undefined : labelInfoByBarcode.get(barcode)
     const resolved = resolveLabelInfo({
       noticeCategory: row.notice_category,
+      itemName: row.item_name,
       coupangComposition: row.composition,
       manualComposition: info?.composition,
       recommendedAge: info?.age,

@@ -14,7 +14,7 @@ import {
   saveProductLabelInfo,
   type ProductLabelRow,
 } from '../../services/productLabelInfoService'
-import { ageFromOptionName, isKidsCategory, resolveLabelInfo, KIDS_NOTICE_CATEGORY } from '../../services/labelInfoRules'
+import { ageFromOptionName, isAdultItemName, isKidsCategory, isKidsProduct, resolveLabelInfo, KIDS_NOTICE_CATEGORY } from '../../services/labelInfoRules'
 import { compareOptionNames } from './optionSort'
 
 interface Props {
@@ -135,7 +135,10 @@ const CoupangProductLabelTab: React.FC<Props> = ({ userId, itemId, onChanged }) 
   }
 
   const category = rows.find((r) => r.noticeCategory)?.noticeCategory ?? null
-  const kidsCategory = isKidsCategory(category)
+  const itemName = rows.find((r) => r.itemName)?.itemName ?? null
+  const kidsCategory = isKidsProduct(category, itemName)
+  // 쿠팡엔 어린이제품으로 등록됐지만 상품명이 여성 · 남성이라 성인으로 보는 상품 (쿠팡 등록 오류)
+  const adultDespiteCategory = isKidsCategory(category) && isAdultItemName(itemName)
 
   return (
     <div className="cp-label-tab">
@@ -148,7 +151,9 @@ const CoupangProductLabelTab: React.FC<Props> = ({ userId, itemId, onChanged }) 
             쿠팡 고시정보 분류: <b>{category ?? '받은 적 없음'}</b>
             {kidsCategory
               ? ' — 키즈 양식으로 출력됩니다. 혼용률과 권장연령이 모두 있어야 합니다.'
-              : ` — 성인 양식으로 출력됩니다 (혼용률 필요). 분류가 ${KIDS_NOTICE_CATEGORY}이 아니어도 권장연령을 넣은 옵션은 키즈 양식으로 나갑니다.`}
+              : adultDespiteCategory
+                ? ' — 상품명이 여성 · 남성이라 성인 양식으로 출력됩니다 (쿠팡 분류 등록 오류로 봄, 혼용률 필요). 권장연령을 넣은 옵션은 키즈 양식으로 나갑니다.'
+                : ` — 성인 양식으로 출력됩니다 (혼용률 필요). 분류가 ${KIDS_NOTICE_CATEGORY}이 아니어도 권장연령을 넣은 옵션은 키즈 양식으로 나갑니다.`}
           </span>
         </div>
       </section>
@@ -183,6 +188,7 @@ const CoupangProductLabelTab: React.FC<Props> = ({ userId, itemId, onChanged }) 
             const d = drafts[r.barcode]
             const resolved = resolveLabelInfo({
               noticeCategory: r.noticeCategory,
+              itemName: r.itemName,
               coupangComposition: r.coupangComposition,
               manualComposition: d.composition,
               recommendedAge: d.age,

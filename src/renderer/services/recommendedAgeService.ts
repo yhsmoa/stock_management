@@ -9,7 +9,7 @@
 
 import { supabase } from './supabase'
 import { fetchItemInfosByBarcodes } from './itemInfoService'
-import { ageFromOptionName, isKidsCategory } from './labelInfoRules'
+import { ageFromOptionName, isKidsProduct } from './labelInfoRules'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 const PAGE_ROWS = 1000        // Supabase 한 요청 최대 행
@@ -17,10 +17,11 @@ const IN_CHUNK = 100          // in() 한 번에 보낼 ID 수 (URL 길이 보�
 const INSERT_BATCH = 500
 
 /** 고시정보 JSON 전체가 아니라 첫 항목의 분류만 읽는다 (옵션당 ~1KB JSON 을 받지 않게) */
-const KIDS_SCAN_COLUMNS = 'barcode, option_name, notice_category:notices->0->>category'
+const KIDS_SCAN_COLUMNS = 'barcode, item_name, option_name, notice_category:notices->0->>category'
 
 interface KidsScanRow {
   barcode: string | null
+  item_name: string | null
   option_name: string | null
   notice_category: string | null
 }
@@ -112,7 +113,7 @@ export async function fillRecommendedAges(userId: string, itemIds?: string[]): P
   const scope = itemIds ?? await fetchAllItemIds(userId)
   for (const row of await fetchBarcodedRows(userId, scope)) {
     const barcode = (row.barcode ?? '').trim()
-    if (!barcode || !isKidsCategory(row.notice_category)) continue
+    if (!barcode || !isKidsProduct(row.notice_category, row.item_name)) continue
     const age = ageFromOptionName(row.option_name)
     if (!age) continue
     const prev = ageByBarcode.get(barcode)
