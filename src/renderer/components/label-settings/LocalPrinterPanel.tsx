@@ -90,9 +90,8 @@ const LocalPrinterPanel: React.FC<Props> = ({ templates, qzOk, qzPrinters, onRef
                     <div className="ls-map-tpl-name">{tpl.name}</div>
                     {tpl.description && <div className="ls-map-tpl-desc">{tpl.description}</div>}
                     <div className="ls-map-tpl-meta">
-                      {t(`labelSettings.typeShort.${tpl.label_type}`)} ·{' '}
-                      {audiencesLabel(tpl)} ·{' '}
-                      {tpl.dpi}dpi
+                      {[t(`labelSettings.typeShort.${tpl.label_type}`), audiencesLabel(tpl), `${tpl.dpi}dpi`]
+                        .filter(Boolean).join(' · ')}
                     </div>
                   </td>
                   <td>

@@ -10,6 +10,7 @@ import {
   type StockImportRow,
 } from './stockImportService'
 import type { OutboundStockRow } from './outboundPrepService'
+import type { StockMoveRequest, StockMoveResult } from './stockMoveService'
 
 // ── 조회 · 일괄 작업 상수 (선택 삭제 · [엑셀 추가]) ─────────────────
 const STOCK_PAGE_SIZE = 1000         // PostgREST 기본 반환 상한 — 조회 루프 단위
@@ -618,5 +619,47 @@ export class StockService {
     }
 
     return result
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // 재고 이동 (/stock-move)
+  //   - 규칙 · 계획은 services/stockMoveService.ts (순수 로직), 여기는 DB 조회 · 실행만
+  //   - 실행은 DB 함수 si_stocks_move 한 번 (docs/sql/2026-12-12_si_stocks_move.sql) —
+  //     빼기 + 더하기가 한 트랜잭션이라 실패하면 아무것도 바뀌지 않는다
+  // ═══════════════════════════════════════════════════════════════
+
+  /**
+   * 한 위치의 재고 전체 (이 계정 것만 · 바코드 순 · 실패 시 throw)
+   *   - 빈 목록 = 그 위치에 재고가 없음. 조회 실패를 빈 목록으로 돌려주면
+   *     '재고 없는 위치' 로 잘못 보이므로 반드시 throw 한다.
+   */
+  static async getStocksByLocationStrict(userId: string, location: string): Promise<Stock[]> {
+    const all: Stock[] = []
+    for (let from = 0; ; from += STOCK_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('si_stocks')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('location', location)
+        .order('barcode', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + STOCK_PAGE_SIZE - 1)
+      if (error) throw error
+      const rows = (data ?? []) as Stock[]
+      all.push(...rows)
+      if (rows.length < STOCK_PAGE_SIZE) break
+    }
+    return all
+  }
+
+  /**
+   * 재고 이동 실행 — 전부 옮기거나 하나도 옮기지 않는다 (실패 시 throw)
+   *   오류 글자를 화면 문구로 바꾸는 일은 stockMoveService.moveErrorText.
+   */
+  static async moveStocks(userId: string, moves: readonly StockMoveRequest[]): Promise<StockMoveResult> {
+    const { data, error } = await supabase.rpc('si_stocks_move', { p_user_id: userId, p_moves: moves })
+    if (error) throw error
+    const result = (data ?? {}) as { moved_rows?: number; moved_qty?: number }
+    return { movedRows: Number(result.moved_rows ?? 0), movedQty: Number(result.moved_qty ?? 0) }
   }
 }

@@ -1,0 +1,43 @@
+-- ================================================================
+-- label_templates — 안녕릴리(hilili) 박스 라벨 50×70, 재고 앱(source='stock')용 (2026-12-12)
+--
+--   라벨 종류 'box'(박스 라벨)의 첫 템플릿. 박스라벨 화면(/label-box)이 이 종류의 템플릿으로 인쇄한다.
+--     위   : 위치 (큰 글씨)
+--     아래 : Code128 바코드 = 위치 값 그대로 (재고입력 · 재고 이동이 이 바코드를 위치로 읽는다)
+--   50×70 스티커(실제 50×67.5)를 가로로 읽도록 두 요소를 270° 돌려 놓았다 —
+--   주문 관리(1688-invoice)의 위치 라벨(supabase/label/005_location_label.sql)과 같은 배치.
+--   용지 · 인쇄 설정은 설온 스티커 50×67.5 와 같다 (TSPL2 · gap 2 · 203dpi · density 8 · speed 1 · 한 장씩 자름).
+--   편집기의 [+ 박스 라벨] 도 같은 배치로 시작한다 (utils/label/labelTypes.ts createBoxLabelLayout).
+--
+--   만든 행 (이미 운영 DB 에 insert 됨 — 아래는 기록용):
+--     6d33c6b9-26cc-43ba-903d-5617dc98f63f  안녕릴리 박스 라벨 50×70   user_ids {hilili}   is_default
+--
+--   label_type 에는 CHECK 제약이 없다 (2026-12-12 확인) — 새 종류를 넣는 데 DDL 은 필요 없었다.
+--   audiences 는 박스 라벨이 쓰지 않는다 (칼럼 기본값 {adult} 만 채움).
+--   좁은 바 3 dots 기준으로 'H13' 은 약 26mm, 11자쯤까지 라벨 안에 들어간다.
+--   한글 위치(예: 로불)는 Code128 로 찍을 수 없어 박스라벨 화면이 인쇄 전에 막는다.
+--
+--   다른 계정에 같은 양식을 쓰려면: /label-settings 에서 [+ 박스 라벨] → 저장 (계정 전용),
+--   또는 아래 insert 의 user_ids 를 그 계정 id 로 바꿔 실행한다.
+--
+--   되돌리기:
+--     delete from public.label_templates where id = '6d33c6b9-26cc-43ba-903d-5617dc98f63f';
+-- ================================================================
+
+-- insert into public.label_templates
+--   (name, description, source, label_type, audiences, user_ids, printer_lang, width_mm, height_mm, gap_mm,
+--    media, cutter, dpi, density, speed, is_default, layout)
+-- values (
+--   '안녕릴리 박스 라벨 50×70',
+--   '박스(위치) 라벨 50×70 가로 — 위: 위치 · 아래: 위치 바코드',
+--   'stock', 'box', '{adult}', '{8ff29cd5-2d52-4e0a-9eee-46ed48cf0713}',
+--   'TSPL2', 50, 67.5, 2, 'gap', 'each', 203, 8, 1, true,
+--   '[
+--     {"id":"box_location","name":"위치","type":"text","field":"location",
+--      "x_mm":5,"y_mm":3,"h_mm":18,"max_w_mm":61.5,"align":"center","v_align":"middle",
+--      "size_pt":40,"min_pt":14,"bold":true,"font_family":"NanumSquare","rotate":270},
+--     {"id":"box_barcode","name":"바코드 (위치)","type":"barcode","field":"location","symbology":"128",
+--      "x_mm":27,"y_mm":3,"h_mm":18,"narrow":3,"wide":3,"max_w_mm":61.5,"align":"center",
+--      "human_readable":false,"rotate":270}
+--   ]'::jsonb
+-- );

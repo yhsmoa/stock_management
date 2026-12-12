@@ -2,7 +2,7 @@
 import React, { useRef } from 'react';
 import { useTranslation } from '../../utils/label/i18n';
 import {
-  productFieldsFor,
+  dataFieldsOf,
   ACCOUNT_FIELDS,
   LABEL_FONTS,
   DEFAULT_FONT,
@@ -121,8 +121,8 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
 
   const textRef = useRef<HTMLTextAreaElement>(null);
   const patch = (p: ElementPatch, key?: string) => onPatch(el.id, p, { key });
-  // 이 템플릿의 출처(stock)에 있는 상품 필드만 고를 수 있게
-  const PRODUCT_FIELDS = productFieldsFor(template.source);
+  // 이 템플릿의 종류 · 출처에 있는 데이터 필드만 고를 수 있게 (박스 라벨 = 위치, 그 밖 = stock 상품 필드)
+  const PRODUCT_FIELDS = dataFieldsOf(template.label_type, template.source);
 
   const box = measureElement(el, template, data);
   const bindable = isBindable(el);

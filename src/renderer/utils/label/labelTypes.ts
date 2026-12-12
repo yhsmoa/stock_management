@@ -9,7 +9,17 @@
 //    기존에 저장된 템플릿이 그대로 열리도록 유지한다.
 // ============================================================
 
-export type LabelType = 'care' | 'barcode';
+/**
+ * 라벨 종류
+ *   barcode : 상품 라벨 스티커        care : 케어라벨
+ *   box     : 박스 라벨 (물류 › 라벨 출력 › 박스라벨, 2026-12-12) — 상품이 아니라 재고 위치 하나의 값을 찍는다 (BOX_FIELDS)
+ */
+export type LabelType = 'care' | 'barcode' | 'box';
+
+/** 상품이 아니라 정해진 값을 찍는 라벨 — 상품 필드 · 성인/키즈 대상이 없다 */
+export function isValueLabelType(labelType: LabelType): boolean {
+  return labelType === 'box';
+}
 
 /**
  * 라벨 데이터 출처 — 출처마다 바인딩할 수 있는 상품 필드가 달라서 템플릿에 출처를 기록한다.
@@ -440,6 +450,17 @@ export const SOURCE_PRODUCT_FIELDS: Record<LabelSource, FieldDef[]> = {
   ],
 };
 
+/**
+ * 박스 라벨(label_type = 'box')에 찍는 값 — 재고 위치 하나 (services/boxLabelService.ts 가 채운다).
+ *   location 은 글자와 바코드에 같이 넣는다: 재고입력 · 재고 이동이 이 바코드를 위치로 읽는다.
+ */
+export const BOX_FIELDS: FieldDef[] = [{ key: 'location', label: '위치 (바코드 값)' }];
+
+/** 그 종류 · 출처의 템플릿에 찍는 "데이터" 필드 — 박스 라벨은 자기 필드, 그 밖은 상품 필드 (계정 정보는 공통) */
+export function dataFieldsOf(labelType: LabelType, source: LabelSource): FieldDef[] {
+  return labelType === 'box' ? BOX_FIELDS : productFieldsFor(source);
+}
+
 /** 출처 하나가 쓸 수 있는 필드 (공통 + 출처별) */
 export function productFieldsFor(source: LabelSource): FieldDef[] {
   return [...COMMON_PRODUCT_FIELDS, ...(SOURCE_PRODUCT_FIELDS[source] ?? [])];
@@ -694,6 +715,49 @@ export function createElement(type: LabelElement['type']): LabelElement {
     case 'image':
       return { ...base, type: 'image', symbol: 'wash_30', w_mm: 5, h_mm: 5, keep_ratio: true };
   }
+}
+
+/**
+ * 박스 라벨의 기본 용지 · 배치 — 50×70 스티커(실제 50×67.5)를 가로로 읽는다.
+ *   두 요소를 270° 돌려 놓았다 (용지 아래쪽에서 위로 읽는다). 읽는 방향으로 보면 67.5 × 50:
+ *     위   : 위치 (큰 글씨, 가운데) — 길면 한 줄에 들어가도록 글씨가 줄어든다
+ *     아래 : Code128 바코드 = 위치 값 그대로 (좁은 바 3 dots — 'H13' 은 약 26mm, 11자쯤까지 라벨 안)
+ *   편집기의 [+ 박스 라벨] 이 이 값으로 시작한다. 계정별 템플릿 기록은 docs/sql.
+ */
+export const BOX_LABEL_PAPER = { width_mm: 50, height_mm: 67.5, gap_mm: 2, dpi: 203 } as const;
+
+export function createBoxLabelLayout(): LabelElement[] {
+  return [
+    {
+      ...createElement('text'),
+      name: '위치',
+      field: 'location',
+      x_mm: 5,
+      y_mm: 3,
+      h_mm: 18,
+      max_w_mm: 61.5,
+      align: 'center',
+      v_align: 'middle',
+      size_pt: 40,
+      min_pt: 14,
+      bold: true,
+      rotate: 270,
+    },
+    {
+      ...createElement('barcode'),
+      name: '바코드 (위치)',
+      field: 'location',
+      x_mm: 27,
+      y_mm: 3,
+      h_mm: 18,
+      narrow: 3,
+      wide: 3,
+      max_w_mm: 61.5,
+      align: 'center',
+      human_readable: false,
+      rotate: 270,
+    },
+  ];
 }
 
 /** 요소 id 생성 — 복제/붙여넣기에서도 재사용 */

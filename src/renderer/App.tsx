@@ -7,6 +7,7 @@ import Register from './pages/Register'
 import Index from './pages/Index'
 import Inventory from './pages/Inventory'
 import StockInput from './pages/StockInput'
+import StockMove from './pages/StockMove'
 import InManagement from './pages/InManagement'
 import ShipmentList from './pages/ShipmentList'
 import RocketShipment from './pages/RocketShipment'
@@ -20,6 +21,8 @@ import ItemInfo from './pages/ItemInfo'
 import AnalysisManagement from './pages/AnalysisManagement'
 import CustomerInquiry from './pages/CustomerInquiry'
 import CoupangInquiry from './pages/CoupangInquiry'
+import LabelPrint from './pages/LabelPrint'
+import BoxLabel from './pages/BoxLabel'
 import LabelSettings from './pages/LabelSettings'
 
 /* ================================================================
@@ -52,11 +55,14 @@ const router = createBrowserRouter([
       { path: '/item-info', element: <ItemInfo /> },
       { path: '/inventory', element: <Inventory /> },
       { path: '/stock-input', element: <StockInput /> },
+      { path: '/stock-move', element: <StockMove /> },
       { path: '/in-management', element: <InManagement /> },
       { path: '/shipment-list', element: <ShipmentList /> },
       { path: '/rocket-shipment', element: <RocketShipment /> },
       { path: '/rocket-console', element: <RocketConsole /> },
       { path: '/coupang-return', element: <Export /> },
+      { path: '/label-print', element: <LabelPrint /> },
+      { path: '/label-box', element: <BoxLabel /> },
       { path: '/label-settings', element: <LabelSettings /> },
     ],
   },

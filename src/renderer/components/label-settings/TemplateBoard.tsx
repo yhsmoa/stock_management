@@ -119,7 +119,7 @@ const TemplateBoard: React.FC<Props> = ({
 
         {tab === 'sample' &&
           (draft ? (
-            <SampleDataPanel data={sampleData} onChange={onSampleDataChange} />
+            <SampleDataPanel labelType={draft.label_type} data={sampleData} onChange={onSampleDataChange} />
           ) : (
             <div className="ls-empty">{t('labelSettings.board.needPickSample')}</div>
           ))}

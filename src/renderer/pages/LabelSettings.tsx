@@ -16,6 +16,8 @@ import { getLocalPrinter } from '../utils/label/localPrinterMap';
 
 import {
   SAMPLE_LABEL_DATA,
+  BOX_LABEL_PAPER,
+  createBoxLabelLayout,
   createElement,
   textLinesHeightMm,
   accountFieldsToLabelData,
@@ -62,7 +64,29 @@ const MAX_SCALE = 20;
 const TOAST_MS = 2600;
 
 /** 새 템플릿 기본값 — 종류별로 실무에서 바로 쓸 만한 배치를 넣어 둔다 (name 은 현재 언어로) */
-const newTemplate = (labelType: LabelType, name: string): LabelTemplate => ({
+const newTemplate = (labelType: LabelType, name: string): LabelTemplate => {
+  // 박스 라벨 — 50×70 스티커에 위치 + 바코드 (배치는 labelTypes.createBoxLabelLayout)
+  if (labelType === 'box') {
+    return {
+      id: '',
+      user_ids: null,
+      name,
+      description: null,
+      audiences: ['adult'],   // 박스 라벨은 대상을 쓰지 않는다 (칼럼 기본값만 채운다)
+      source: APP_LABEL_SOURCE,
+      label_type: 'box',
+      printer_lang: 'TSPL2',
+      ...BOX_LABEL_PAPER,
+      media: 'gap',
+      layout: createBoxLabelLayout(),
+      is_default: false,
+    };
+  }
+  return productTemplate(labelType, name);
+};
+
+/** 상품 라벨(스티커 · 케어라벨)의 새 템플릿 */
+const productTemplate = (labelType: LabelType, name: string): LabelTemplate => ({
   id: '',
   user_ids: null,
   name,

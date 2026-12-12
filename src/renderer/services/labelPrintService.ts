@@ -98,16 +98,17 @@ function toLabelData(it: LabelPrintItem, account: LabelUser | null): LabelData {
 // ============================================================
 // 템플릿 자동 선택 — (사업자 + 종류 + 대상)
 //   사용자 기본 → 공용 기본 → 사용자 첫째 → 공용 첫째. 그 대상을 가진 템플릿만 후보.
+//   대상을 주지 않으면 대상으로 거르지 않는다 (박스 라벨 — 성인/키즈가 없다).
 //   (출처는 조회 단계에서 이미 걸러져 있다)
 // ============================================================
 export function pickTemplate(
   templates: LabelTemplate[],
   userId: string | null,
   labelType: LabelType,
-  audience: LabelAudience
+  audience?: LabelAudience
 ): LabelTemplate | null {
   const candidates = templates.filter(
-    (t) => t.label_type === labelType && templateHasAudience(t, audience)
+    (t) => t.label_type === labelType && (audience == null || templateHasAudience(t, audience))
   );
   const isSpecificallyFor = (t: LabelTemplate) =>
     !!t.user_ids && t.user_ids.length > 0 && userId != null && t.user_ids.includes(userId);

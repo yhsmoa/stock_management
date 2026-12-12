@@ -9,6 +9,8 @@
    - 선택한 행의 옵션 ID 만 조회한다 (si_coupang_items 는 계정당 수만 건 — 전체 조회 안 함)
        · ID 를 OPTION_ID_CHUNK 개씩 나눠 in() 조회 (URL 길이 제한)
        · 각 묶음도 1000-row 페이지네이션 루프 (CLAUDE.md 룰 5)
+   - 조회 · 변환 부품(COUPANG_LABEL_COLUMNS · fetchCoupangLabelRows · toSourceItem)은
+     라벨 출력 화면(services/labelScanService.ts)도 같이 쓴다 — 어느 화면에서 찍어도 같은 라벨
    ================================================================ */
 
 import { supabase } from './supabase'
@@ -28,14 +30,17 @@ const PAGE_SIZE = 1000
 const OPTION_ID_CHUNK = 100
 
 /** toLabelPrintItems 가 읽는 si_coupang_items 컬럼 (LabelSourceItem 과 같게). 고시정보는 첫 항목의 분류만 (키즈 판정) */
-const COUPANG_LABEL_COLUMNS =
+export const COUPANG_LABEL_COLUMNS =
   'option_id, barcode, item_name, option_name, product_name, item_code, item_id, product_id, price, regular_price, stock, season, note, package_type, composition, notice_category:notices->0->>category'
 
 // ══════════════════════════════════════════════════════════════════
 // 타입 정의
 // ══════════════════════════════════════════════════════════════════
 
-type CoupangLabelRow = LabelSourceItem & { option_id: string }
+export type CoupangLabelRow = LabelSourceItem & { option_id: string }
+
+/** 라벨 원천 값에 쓰는 si_rg_items 열 */
+export type RgLabelRow = Pick<RgItem, 'barcode' | 'seller_product_name' | 'option_name' | 'vendor_item_id' | 'sale_price'>
 
 export interface PurchaseLabelItems {
   /** 인쇄 항목 — 사입관리 행 순서 그대로, 1장씩 (장수는 모달에서 고친다). 출력 조건에 걸린 항목은 빠져 있다 */
@@ -53,7 +58,7 @@ export interface PurchaseLabelItems {
  * si_rg_items.vendor_item_id 에 문자열 'null' 이 저장된 행이 있다. 그대로 조회 키로 쓰면
  * 같은 문자열을 가진 행과 잘못 연결될 수 있어 막는다 (si_coupang_items.option_id 는 전부 숫자).
  */
-function validOptionId(value: string | null | undefined): string {
+export function validOptionId(value: string | null | undefined): string {
   const v = (value ?? '').trim()
   return /^[0-9]+$/.test(v) ? v : ''
 }
@@ -62,7 +67,7 @@ function validOptionId(value: string | null | undefined): string {
 // 조회 — 옵션 ID 목록의 si_coupang_items 라벨 컬럼
 // ══════════════════════════════════════════════════════════════════
 
-async function fetchCoupangLabelRows(
+export async function fetchCoupangLabelRows(
   userId: string,
   optionIds: string[],
 ): Promise<Map<string, CoupangLabelRow>> {
@@ -95,7 +100,7 @@ async function fetchCoupangLabelRows(
 // ══════════════════════════════════════════════════════════════════
 
 /** 사입관리 행 하나의 라벨 원천 값 — 상품관리 값 우선, 바코드는 사입관리 화면에 보이는 값 우선 */
-function toSourceItem(rg: RgItem, cp: CoupangLabelRow | undefined): LabelSourceItem {
+export function toSourceItem(rg: RgLabelRow, cp: CoupangLabelRow | undefined): LabelSourceItem {
   const rgBarcode = (rg.barcode ?? '').trim()
   if (cp) return { ...cp, barcode: rgBarcode || cp.barcode }
   return {

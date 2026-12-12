@@ -1,0 +1,270 @@
+// ═══════════════════════════════════════════════════════════════════
+// 상품라벨 (/label-print — 물류 › 라벨 출력 › 상품라벨)
+//   스캔 칸(바코드 스캔 또는 입력 + Enter) → 스캔 목록(최신이 맨 위) → [라벨출력]
+//   - 쿠팡 S바코드처럼 이 계정 상품에 있는 바코드는 스캔하면 바로 라벨 정보가 채워진다
+//   - 바코드로 못 찾은 값(주문번호)은 표 오른쪽 위 [주문번호 변환] 으로 바코드를 불러온다
+//   - 화면 틀 · 표는 재고관리와 같은 purchase-* (PurchaseManagement.css),
+//     여기에만 필요한 규칙은 LabelPrint.css (.lpr-)
+//   - 상태 · 동작은 useLabelPrint, 규칙 · 조회는 services/labelScanService.ts,
+//     인쇄는 상품관리 · 사입관리와 같은 LabelPrintModal
+// ═══════════════════════════════════════════════════════════════════
+
+import React from 'react'
+import './PurchaseManagement.css'
+import './LabelPrint.css'
+import LabelPrintModal from '../components/label/LabelPrintModal'
+import { useLabelPrint } from './useLabelPrint'
+import { itemAudience } from '../services/labelPrintService'
+import { missingLabelFields } from '../services/labelInfoRules'
+import { labelItemBlockReason } from '../services/labelService'
+import type { LabelScanRow } from '../services/labelScanService'
+
+// ── 스캔 목록 열 ──────────────────────────────────────────────────
+//   width 를 비운 열(상품명)이 남는 폭을 가진다 (table-layout: fixed)
+type ScanColumnKey =
+  | 'scan' | 'barcode' | 'item_name' | 'option_name' | 'item_code'
+  | 'audience' | 'composition' | 'recommended_age' | 'qty' | 'status'
+
+interface ScanColumn {
+  key: ScanColumnKey
+  label: string
+  width?: string
+  isText?: boolean
+}
+
+const SCAN_COLUMNS: readonly ScanColumn[] = [
+  { key: 'scan',            label: '스캔',     width: '150px' },
+  { key: 'barcode',         label: '바코드',   width: '140px' },
+  { key: 'item_name',       label: '상품명',   isText: true },
+  { key: 'option_name',     label: '옵션명',   width: '170px', isText: true },
+  { key: 'item_code',       label: '출고코드', width: '110px' },
+  { key: 'audience',        label: '구분',     width: '56px' },
+  { key: 'composition',     label: '혼용률',   width: '180px', isText: true },
+  { key: 'recommended_age', label: '권장연령', width: '76px' },
+  { key: 'qty',             label: '수량',     width: '56px' },
+  { key: 'status',          label: '상태',     width: '150px' },
+]
+
+const REMOVE_COLUMN_WIDTH = '44px'
+
+// ── 칸 내용 ───────────────────────────────────────────────────────
+/** 인쇄 항목의 값 (없으면 빈칸) */
+const dataText = (row: LabelScanRow, key: string): string => String(row.item?.data[key] ?? '')
+
+const cellText = (col: ScanColumn, row: LabelScanRow): string => {
+  switch (col.key) {
+    case 'scan': return row.scan
+    case 'barcode': return row.barcode
+    case 'qty': return row.qty.toLocaleString()
+    case 'audience': return row.item ? (itemAudience(row.item) === 'kids' ? '키즈' : '성인') : ''
+    // 라벨 data 키는 recommanded_age (label-service 와 같은 철자)
+    case 'recommended_age': return dataText(row, 'recommanded_age')
+    case 'status': return ''
+    default: return dataText(row, col.key)
+  }
+}
+
+/** 상태 칸 — 문구 · 색 · 풀이(title) */
+interface StatusView {
+  tone: 'ok' | 'wait' | 'warn' | 'error'
+  text: string
+  title?: string
+}
+
+function statusView(row: LabelScanRow): StatusView {
+  const { status, item } = row
+  switch (status.kind) {
+    case 'loading':
+      return { tone: 'wait', text: '찾는 중…' }
+    case 'ready': {
+      if (!item) return { tone: 'error', text: '상품 없음' }
+      const reason = labelItemBlockReason(item)
+      if (!reason) return { tone: 'ok', text: '출력 가능' }
+      const missing = missingLabelFields(itemAudience(item), dataText(row, 'composition'), dataText(row, 'recommanded_age'))
+      return {
+        tone: 'warn',
+        text: `${missing.join(' · ')} 없음`,
+        title: `${reason} — 일반판매자 상품 화면의 [라벨] 탭에서 입력할 수 있습니다`,
+      }
+    }
+    case 'needsConvert':
+      return { tone: 'wait', text: '주문번호 변환 필요', title: '이 계정 상품에 없는 바코드입니다. 주문번호라면 [주문번호 변환] 을 누르세요' }
+    case 'noProduct':
+      return { tone: 'error', text: '상품 없음', title: '상품관리 · 사입관리에 없는 바코드라 라벨 정보를 알 수 없습니다' }
+    case 'orderMissing':
+      return { tone: 'error', text: '주문번호 없음', title: '주문 데이터에 이 주문번호가 없습니다' }
+    case 'orderNoBarcode':
+      return { tone: 'error', text: '주문에 바코드 없음', title: '주문은 있지만 바코드가 비어 있습니다' }
+    case 'orderAmbiguous':
+      return {
+        tone: 'error',
+        text: '바코드 여러 개',
+        title: `한 주문번호에 바코드가 여러 개입니다 (${status.barcodes.join(', ')}). 품목번호(-A01 등)나 바코드로 스캔하세요`,
+      }
+    case 'error':
+      return { tone: 'error', text: '조회 실패', title: status.message }
+  }
+}
+
+const LabelPrint: React.FC = () => {
+  const s = useLabelPrint()
+
+  // Enter (한글 조합 중 Enter 는 글자 확정이라 넘긴다)
+  const onScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) s.submitScan()
+  }
+
+  return (
+    <div className="purchase-container">
+      {/* ── 상단: 타이틀 | 목록 비우기 · 라벨출력 ─────────────── */}
+      <div className="purchase-top-actions">
+        <div className="purchase-toolbar-left">
+          <h1 className="purchase-title">상품라벨</h1>
+        </div>
+        <div className="purchase-toolbar-right">
+          <button
+            className="purchase-btn"
+            onClick={s.clearRows}
+            disabled={s.rows.length === 0 || s.isConverting || s.isPreparing}
+          >
+            목록 비우기
+          </button>
+          <button
+            className="purchase-btn lpr-print-btn"
+            onClick={() => void s.openPrint()}
+            disabled={s.isPreparing || s.isConverting || s.summary.printable === 0}
+            title="출력 가능한 줄의 라벨을 찍습니다 — 장수는 다음 창에서 고칠 수 있습니다"
+          >
+            {s.isPreparing ? '준비 중...' : `라벨출력${s.summary.printable > 0 ? ` (${s.summary.printable.toLocaleString()})` : ''}`}
+          </button>
+        </div>
+      </div>
+
+      {/* ── 스캔 칸 ───────────────────────────────────────────── */}
+      <input
+        ref={s.scanRef}
+        className="lpr-input"
+        type="text"
+        placeholder="바코드 스캔 또는 입력 후 Enter"
+        value={s.scanInput}
+        onChange={(e) => s.setScanInput(e.target.value)}
+        onKeyDown={onScanKeyDown}
+        autoComplete="off"
+        spellCheck={false}
+        aria-label="바코드 스캔"
+      />
+
+      {/* ── 안내: 변환 · 출력 준비 결과 ───────────────────────── */}
+      {s.notice && (
+        <div className={`lpr-notice lpr-notice-${s.notice.tone}`} role="status">
+          {s.notice.text}
+        </div>
+      )}
+
+      {/* ── 스캔 목록 (최신이 맨 위) ──────────────────────────── */}
+      <div className="purchase-table-area">
+        <div className="purchase-table-toolbar">
+          <div className="purchase-toolbar-left">
+            <span className="purchase-filter-count">
+              {s.summary.lines.toLocaleString()}줄 · 수량 {s.summary.qty.toLocaleString()} · 출력 가능 {s.summary.printable.toLocaleString()}줄
+            </span>
+          </div>
+          <div className="purchase-toolbar-right">
+            <button
+              className="purchase-btn"
+              onClick={() => void s.convertOrderNos()}
+              disabled={s.isConverting || s.isPreparing || s.summary.convertible === 0}
+              title="바코드를 찾지 못한 줄을 주문번호로 보고, 주문 데이터에서 바코드를 불러옵니다"
+            >
+              {s.isConverting
+                ? '변환 중...'
+                : `주문번호 변환${s.summary.convertible > 0 ? ` (${s.summary.convertible.toLocaleString()})` : ''}`}
+            </button>
+          </div>
+        </div>
+
+        <div className="purchase-table-section">
+          <div className="purchase-table-wrapper">
+            <table className="purchase-table lpr-table">
+              <colgroup>
+                {SCAN_COLUMNS.map((c) => (
+                  <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+                ))}
+                <col style={{ width: REMOVE_COLUMN_WIDTH }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  {SCAN_COLUMNS.map((c) => (
+                    <th key={c.key} className={c.isText ? 'col-product' : undefined}>{c.label}</th>
+                  ))}
+                  <th aria-label="줄 빼기" />
+                </tr>
+              </thead>
+              <tbody>
+                {s.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={SCAN_COLUMNS.length + 1} className="purchase-table-empty">
+                      바코드를 스캔하세요 — 주문번호를 스캔했다면 [주문번호 변환] 으로 바코드를 불러옵니다
+                    </td>
+                  </tr>
+                ) : (
+                  s.rows.map((row) => {
+                    const view = statusView(row)
+                    return (
+                      <tr key={row.id}>
+                        {SCAN_COLUMNS.map((c) => {
+                          if (c.key === 'status') {
+                            return (
+                              <td key={c.key} title={view.title}>
+                                <span className={`lpr-status lpr-status-${view.tone}`}>{view.text}</span>
+                                {row.status.kind === 'error' && (
+                                  <button className="lpr-retry-btn" onClick={() => s.retryRow(row.id)}>다시</button>
+                                )}
+                              </td>
+                            )
+                          }
+                          const text = cellText(c, row)
+                          return (
+                            <td
+                              key={c.key}
+                              className={[c.isText ? 'col-product' : '', c.key === 'qty' ? 'lpr-col-qty' : '']
+                                .filter(Boolean).join(' ') || undefined}
+                              title={c.isText || c.key === 'scan' ? text : undefined}
+                            >
+                              {text}
+                            </td>
+                          )
+                        })}
+                        <td>
+                          <button
+                            className="lpr-remove-btn"
+                            onClick={() => s.removeRow(row.id)}
+                            title="이 줄을 목록에서 빼기"
+                            aria-label={`${row.scan} 줄 빼기`}
+                          >
+                            ×
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* ── 라벨출력 모달 (장수는 여기서 고친다) ───────────────── */}
+      <LabelPrintModal
+        open={s.modal.open}
+        items={s.modal.items}
+        onClose={s.closePrint}
+        editableQty
+        notice={s.modal.notice}
+      />
+    </div>
+  )
+}
+
+export default LabelPrint

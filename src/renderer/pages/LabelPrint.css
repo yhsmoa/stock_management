@@ -1,0 +1,131 @@
+/* ================================================================
+   라벨 출력 (LabelPrint) 전용 스타일 — 접두어 .lpr-
+   - 화면 틀 · 표 · 버튼은 PurchaseManagement.css (purchase-*) 를 그대로 쓰고,
+     여기에는 라벨 출력에만 필요한 규칙만 둔다.
+   ================================================================ */
+
+/* ── 스캔 칸 (한 줄 전체) ────────────────────────────────────── */
+.lpr-input {
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  height: 80px;
+  margin-bottom: 12px;
+  padding: 0 20px;
+  box-sizing: border-box;
+  border: 2px solid #dde2ec;
+  border-radius: 10px;
+  background: #fff;
+  color: #111827;
+  font-size: 24px;
+  font-weight: 500;
+  text-align: center;
+  outline: none;
+  /* 깜빡이는 입력 커서는 숨긴다 — 입력 중인지는 파란 테두리로 보인다 */
+  caret-color: transparent;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.lpr-input::placeholder {
+  color: #9CA3AF;
+}
+.lpr-input:focus {
+  border-color: #4A8CF7;
+  box-shadow: 0 0 0 3px rgba(74, 140, 247, 0.14);
+}
+
+/* ── [라벨출력] — 이 화면의 주 동작이라 파랑 ──────────────────── */
+.purchase-btn.lpr-print-btn:not(:disabled) {
+  background-image: none;
+  background-color: #4A8CF7;
+  border-color: #4A8CF7;
+  color: #fff;
+}
+.purchase-btn.lpr-print-btn:hover:not(:disabled) {
+  background-image: none;
+  background-color: #3B7BE8;
+  border-color: #3B7BE8;
+  color: #fff;
+}
+
+/* ── 안내 한 줄 (주문번호 변환 · 출력 준비 결과) ──────────────── */
+.lpr-notice {
+  flex-shrink: 0;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.lpr-notice-error {
+  border-color: #FCA5A5;
+  background: #FEF2F2;
+  color: #B91C1C;
+}
+.lpr-notice-success {
+  border-color: #86EFAC;
+  background: #F0FDF4;
+  color: #166534;
+}
+
+/* ── 표 ──────────────────────────────────────────────────────── */
+/* 상품명 열만 폭이 비어 남는 폭을 가진다. 고정 폭 열 합계(1132px) + 상품명 최소 폭보다
+   좁아지면 상품명이 0 이 되므로 그 아래에서는 가로 스크롤로 넘긴다. */
+.lpr-table {
+  min-width: 1340px;
+}
+.lpr-table td.lpr-col-qty {
+  font-weight: 600;
+  color: #111827;
+}
+
+/* ── 상태 (글자색만 — 칩 · 배경 없음) ─────────────────────────── */
+.lpr-status {
+  font-weight: 500;
+}
+.lpr-status-ok {
+  color: #15803D;
+}
+.lpr-status-wait {
+  color: #6B7280;
+}
+.lpr-status-warn {
+  color: #B45309;
+}
+.lpr-status-error {
+  color: #B91C1C;
+}
+
+/* ── 조회 실패 줄의 [다시] ────────────────────────────────────── */
+.lpr-retry-btn {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border: 1px solid #d9dce4;
+  border-radius: 9999px;
+  background: #fff;
+  color: #374151;
+  font-size: 11px;
+  cursor: pointer;
+}
+.lpr-retry-btn:hover {
+  border-color: #4A8CF7;
+  color: #2563EB;
+}
+
+/* ── 줄 빼기 (×) ─────────────────────────────────────────────── */
+.lpr-remove-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9CA3AF;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lpr-remove-btn:hover {
+  background: #FEF2F2;
+  color: #B91C1C;
+}

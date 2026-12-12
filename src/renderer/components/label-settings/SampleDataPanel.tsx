@@ -2,10 +2,13 @@
 import React from 'react';
 import { useTranslation } from '../../utils/label/i18n';
 import {
+  BOX_FIELDS,
   PRODUCT_FIELDS,
   ACCOUNT_FIELDS,
   SAMPLE_LABEL_DATA,
+  isValueLabelType,
   type LabelData,
+  type LabelType,
 } from '../../utils/label/labelTypes';
 
 // ============================================================
@@ -18,12 +21,15 @@ import {
 // ============================================================
 
 interface Props {
+  /** 지금 편집 중인 템플릿의 종류 — 박스 라벨은 위치 값만 보여 준다 */
+  labelType: LabelType;
   data: LabelData;
   onChange: (next: LabelData) => void;
 }
 
-const SampleDataPanel: React.FC<Props> = ({ data, onChange }) => {
+const SampleDataPanel: React.FC<Props> = ({ labelType, data, onChange }) => {
   const { t } = useTranslation();
+  const dataFields = isValueLabelType(labelType) ? BOX_FIELDS : PRODUCT_FIELDS;
 
   const set = (key: string, raw: string) => {
     const isNumber = key === 'qty';
@@ -63,7 +69,7 @@ const SampleDataPanel: React.FC<Props> = ({ data, onChange }) => {
       <div className="ls-hint ls-mb8">{t('labelSettings.sample.hint')}</div>
 
       <div className="ls-sample-grid">
-        {PRODUCT_FIELDS.map((f) =>
+        {dataFields.map((f) =>
           renderField(f, f.key === 'item_name' || f.key === 'composition')
         )}
       </div>

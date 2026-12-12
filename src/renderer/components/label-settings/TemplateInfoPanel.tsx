@@ -7,6 +7,7 @@ import {
   LABEL_AUDIENCES,
   PRINTER_LANGS,
   isSharedTemplate,
+  isValueLabelType,
   printerLangOf,
   templateAudiences,
   type LabelAudience,
@@ -139,24 +140,28 @@ const TemplateInfoPanel: React.FC<Props> = ({ draft, users, onPatch }) => {
         <span>{t('labelSettings.info.sharedAll')}</span>
       </label>
 
-      {/* ── 대상 — 권장연령 유무로 자동 선택된다 ── */}
-      <div className="ls-sub-title">{t('labelSettings.info.audienceTitle')}</div>
-      <div className="ls-hint ls-mb8">{t('labelSettings.info.audienceHint')}</div>
-      <div className="ls-audience-checks">
-        {LABEL_AUDIENCES.map((a) => (
-          <label className="ls-check" key={a.key}>
-            <input
-              type="checkbox"
-              checked={audiences.includes(a.key)}
-              onChange={() => toggleAudience(a.key)}
-            />
-            <span>
-              {t(`labelSettings.audience.${a.key}`)}{' '}
-              <em>({t(`labelSettings.audienceHint.${a.key}`)})</em>
-            </span>
-          </label>
-        ))}
-      </div>
+      {/* ── 대상 — 권장연령 유무로 자동 선택된다 (박스 라벨은 상품이 아니라 대상이 없다) ── */}
+      {!isValueLabelType(draft.label_type) && (
+        <>
+          <div className="ls-sub-title">{t('labelSettings.info.audienceTitle')}</div>
+          <div className="ls-hint ls-mb8">{t('labelSettings.info.audienceHint')}</div>
+          <div className="ls-audience-checks">
+            {LABEL_AUDIENCES.map((a) => (
+              <label className="ls-check" key={a.key}>
+                <input
+                  type="checkbox"
+                  checked={audiences.includes(a.key)}
+                  onChange={() => toggleAudience(a.key)}
+                />
+                <span>
+                  {t(`labelSettings.audience.${a.key}`)}{' '}
+                  <em>({t(`labelSettings.audienceHint.${a.key}`)})</em>
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* ── 용지 · 절단 ── */}
       <div className="ls-sub-title">{t('labelSettings.info.mediaTitle')}</div>

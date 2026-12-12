@@ -1,0 +1,200 @@
+/* ================================================================
+   재고 이동 (StockMove) 전용 스타일 — 접두어 .smv-
+   - 화면 틀 · 표 · 버튼은 PurchaseManagement.css (purchase-*) 를 그대로 쓰고,
+     여기에는 재고 이동에만 필요한 규칙만 둔다.
+   ================================================================ */
+
+/* ── 좌우 두 쪽: 보내는 위치 | 받는 위치 (1:1) ─────────────────── */
+.smv-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.smv-column {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ── 보드 1: 위치 스캔 ───────────────────────────────────────── */
+.smv-scan-board {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border: 1px solid #dde2ec;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.smv-scan-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #3f4a5e;
+}
+
+.smv-input {
+  width: 100%;
+  min-width: 0;
+  height: 64px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border: 2px solid #dde2ec;
+  border-radius: 10px;
+  background: #fff;
+  color: #111827;
+  font-size: 22px;
+  font-weight: 500;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.smv-input::placeholder {
+  color: #9CA3AF;
+}
+.smv-input:focus {
+  border-color: #4A8CF7;
+  box-shadow: 0 0 0 3px rgba(74, 140, 247, 0.14);
+}
+.smv-input:disabled {
+  background: #F9FAFB;
+  color: #9CA3AF;
+  cursor: not-allowed;
+}
+
+/* ── 보드 2: 재고 목록 ───────────────────────────────────────── */
+.smv-list-board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.smv-list-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 20px;
+  font-size: 12px;
+}
+.smv-list-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #111827;
+}
+.smv-list-picked {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: #2563EB;
+}
+.smv-list-new {
+  flex-shrink: 0;
+  color: #6B7280;
+}
+
+/* ── [이동] — 이 화면의 주 동작이라 파랑 ──────────────────────── */
+.purchase-btn.smv-move-btn {
+  min-width: 72px;
+}
+.purchase-btn.smv-move-btn:not(:disabled) {
+  background-image: none;
+  background-color: #4A8CF7;
+  border-color: #4A8CF7;
+  color: #fff;
+}
+.purchase-btn.smv-move-btn:hover:not(:disabled) {
+  background-image: none;
+  background-color: #3B7BE8;
+  border-color: #3B7BE8;
+  color: #fff;
+}
+
+/* ── 안내 한 줄 (스캔 · 이동 결과) ───────────────────────────── */
+.smv-notice {
+  flex-shrink: 0;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.smv-notice-error {
+  border-color: #FCA5A5;
+  background: #FEF2F2;
+  color: #B91C1C;
+}
+.smv-notice-success {
+  border-color: #86EFAC;
+  background: #F0FDF4;
+  color: #166534;
+}
+
+/* ── 표 ──────────────────────────────────────────────────────── */
+/* 상품명 열만 폭이 비어 남는 폭을 가진다. 고정 폭 열 합계(왼쪽 454px · 오른쪽 420px) +
+   상품명 최소 폭보다 좁아지면 상품명이 0 이 되므로 그 아래에서는 가로 스크롤로 넘긴다. */
+.smv-table {
+  min-width: 600px;
+}
+.smv-table td.smv-col-qty {
+  font-weight: 600;
+  color: #111827;
+}
+.smv-table td.smv-col-incoming {
+  font-weight: 600;
+  color: #2563EB;
+}
+.purchase-table tbody tr.smv-row-picked,
+.purchase-table tbody tr.smv-row-incoming {
+  background-color: #f0f5ff;
+}
+
+/* ── 이동 수량 입력 (체크한 줄) ──────────────────────────────── */
+.smv-qty-input {
+  width: 100%;
+  height: 22px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border: 1px solid #c4c9d4;
+  border-radius: 6px;
+  background: #fff;
+  color: #111827;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  outline: none;
+}
+.smv-qty-input:focus {
+  border-color: #4A8CF7;
+  box-shadow: 0 0 0 2px rgba(74, 140, 247, 0.14);
+}
+.smv-qty-input.smv-qty-invalid {
+  border-color: #EF4444;
+  background: #FEF2F2;
+  color: #B91C1C;
+}
+.smv-qty-input:disabled {
+  background: #F9FAFB;
+  color: #9CA3AF;
+}
+
+/* ── 목록 조회 실패 (표 안 · [다시]) ─────────────────────────── */
+.smv-load-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #B91C1C;
+  white-space: normal;
+}

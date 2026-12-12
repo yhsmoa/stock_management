@@ -4,6 +4,7 @@ import { useTranslation } from '../../utils/label/i18n';
 import {
   LABEL_AUDIENCES,
   isSharedTemplate,
+  isValueLabelType,
   templateAudiences,
   type LabelTemplate,
   type LabelType,
@@ -18,16 +19,17 @@ import type { LabelUser } from './useLabelSettingsData';
 // ============================================================
 
 /** 라벨 종류 키 — 이름은 t(`labelSettings.types.${key}`) */
-export const LABEL_TYPE_KEYS: LabelType[] = ['barcode', 'care'];
+export const LABEL_TYPE_KEYS: LabelType[] = ['barcode', 'care', 'box'];
 
 /** 범위 필터 값 */
 export const SCOPE_MINE = '__mine__';
 export const SCOPE_SHARED = '__common__';
 
-/** 대상 표기 "성인·키즈" 를 현재 언어로 */
+/** 대상 표기 "성인·키즈" 를 현재 언어로 — 박스 라벨처럼 대상이 없는 종류는 빈 글자 */
 export function useAudiencesLabel() {
   const { t } = useTranslation();
-  return (tpl: Pick<LabelTemplate, 'audiences'>) => {
+  return (tpl: Pick<LabelTemplate, 'audiences' | 'label_type'>) => {
+    if (isValueLabelType(tpl.label_type)) return '';
     const set = templateAudiences(tpl);
     return LABEL_AUDIENCES.filter((a) => set.includes(a.key))
       .map((a) => t(`labelSettings.audience.${a.key}`))
@@ -105,6 +107,9 @@ const TemplateListPanel: React.FC<Props> = ({
         <button className="ls-btn-sm" onClick={() => onCreate('care')}>
           {t('labelSettings.list.newCare')}
         </button>
+        <button className="ls-btn-sm" onClick={() => onCreate('box')}>
+          {t('labelSettings.list.newBox')}
+        </button>
       </div>
 
       <div className="ls-list-items">
@@ -130,8 +135,13 @@ const TemplateListPanel: React.FC<Props> = ({
                 {tpl.description || t('labelSettings.list.noDescription')}
               </span>
               <span className="ls-item-meta">
-                {t(`labelSettings.typeShort.${tpl.label_type}`)} ·{' '}
-                {audiencesLabel(tpl)} · {tpl.width_mm}×{tpl.height_mm}mm · {tpl.dpi}dpi · {ownerLabel(tpl)}
+                {[
+                  t(`labelSettings.typeShort.${tpl.label_type}`),
+                  audiencesLabel(tpl),
+                  `${tpl.width_mm}×${tpl.height_mm}mm`,
+                  `${tpl.dpi}dpi`,
+                  ownerLabel(tpl),
+                ].filter(Boolean).join(' · ')}
               </span>
             </button>
           ))
