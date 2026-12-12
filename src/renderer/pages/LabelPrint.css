@@ -122,6 +122,28 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ── 옵션 ID 로 찾은 줄 — 스캔 칸 아래에 어떻게 찾았는지 (풀이는 title) ── */
+.lpr-scan-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 옵션명이 잘리면 어느 옵션의 바코드인지 알 수 없어 줄을 바꿔 다 보여 준다 */
+.lpr-via {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #6B7280;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 다른 옵션(같은 상품 · 같은 옵션명)의 바코드로 찾은 줄 — 눈에 띄게 */
+.lpr-via-sibling {
+  color: #B45309;
+  font-weight: 500;
+}
+
 /* ── 빠진 라벨 정보 입력 줄 (그 바코드의 첫 줄 바로 아래) ───────── */
 .lpr-table tr.lpr-info-row td {
   padding: 6px 10px 8px;

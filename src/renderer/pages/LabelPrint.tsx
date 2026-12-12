@@ -4,6 +4,8 @@
 //   - 스캔 방식: 모으기(같은 값 수량 +1) / 순서대로(스캔마다 새 줄, 순번 1번부터 인쇄) — 제목 옆 버튼
 //   - 쿠팡 S바코드처럼 이 계정 상품에 있는 바코드는 스캔하면 바로 라벨 정보가 채워진다
 //   - 혼용률(· 키즈 권장연령)이 없는 바코드는 그 줄 아래에서 바로 입력 · 저장한다 (ScanLabelInfoInput)
+//   - 옵션 ID 로 스캔하면 그 옵션(바코드가 없으면 같은 상품 · 같은 옵션명 옵션)의 바코드로 찾고,
+//     어떻게 찾았는지 스캔 칸 아래에 보여 준다 (엉뚱한 옵션의 라벨을 찍지 않게)
 //   - 바코드로 못 찾은 값(주문번호)은 표 오른쪽 위 [주문번호 변환] 으로 바코드를 불러온다
 //   - 화면 틀 · 표는 재고관리와 같은 purchase-* (PurchaseManagement.css),
 //     여기에만 필요한 규칙은 LabelPrint.css (.lpr-)
@@ -21,6 +23,7 @@ import { itemAudience } from '../services/labelPrintService'
 import { missingLabelFields } from '../services/labelInfoRules'
 import { labelItemBlockReason } from '../services/labelService'
 import { LABEL_SCAN_MODES, sequenceNumberOf, type LabelScanRow } from '../services/labelScanRules'
+import { describeOptionIdVia } from '../services/labelOptionIdRules'
 
 // ── 스캔 목록 열 ──────────────────────────────────────────────────
 //   width 를 비운 열(상품명)이 남는 폭을 가진다 (table-layout: fixed)
@@ -114,9 +117,34 @@ function statusView(row: LabelScanRow): StatusView {
         text: '바코드 여러 개',
         title: `한 주문번호에 바코드가 여러 개입니다 (${status.barcodes.join(', ')}). 품목번호(-A01 등)나 바코드로 스캔하세요`,
       }
+    case 'optionNoBarcode':
+      return {
+        tone: 'error',
+        text: '바코드 없음',
+        title: `옵션 ID 로 옵션${status.optionName ? ` '${status.optionName}'` : ''} 은(는) 찾았지만 바코드가 없고, ` +
+          '같은 상품(등록상품 ID · 노출상품 ID)에 옵션명이 같은 바코드 옵션도 없습니다. 바코드로 스캔하세요',
+      }
+    case 'optionAmbiguous':
+      return {
+        tone: 'error',
+        text: '바코드 여러 개',
+        title: `같은 상품에 옵션명이 '${status.optionName}' 과(와) 같은 바코드 옵션이 여러 개입니다 (${status.barcodes.join(', ')}). 바코드로 스캔하세요`,
+      }
     case 'error':
       return { tone: 'error', text: '조회 실패', title: status.message }
   }
+}
+
+/** 스캔 칸 — 옵션 ID 로 바코드를 정한 줄은 어떻게 정했는지 한 줄 더 */
+function ScanCell({ row }: { row: LabelScanRow }) {
+  if (!row.via) return <td title={row.scan}>{row.scan}</td>
+  const via = describeOptionIdVia(row.via, row.barcode)
+  return (
+    <td title={`${row.scan}\n${via.title}`}>
+      <div className="lpr-scan-value">{row.scan}</div>
+      <div className={`lpr-via lpr-via-${row.via.kind}`}>{via.text}</div>
+    </td>
+  )
 }
 
 const LabelPrint: React.FC = () => {
@@ -180,7 +208,7 @@ const LabelPrint: React.FC = () => {
         ref={s.scanRef}
         className="lpr-input"
         type="text"
-        placeholder={isSequence ? '바코드 스캔 또는 입력 후 Enter — 순서대로: 스캔할 때마다 새 줄' : '바코드 스캔 또는 입력 후 Enter'}
+        placeholder={isSequence ? '바코드 · 옵션 ID 스캔 또는 입력 후 Enter — 순서대로: 스캔할 때마다 새 줄' : '바코드 · 옵션 ID 스캔 또는 입력 후 Enter'}
         value={s.scanInput}
         onChange={(e) => s.setScanInput(e.target.value)}
         onKeyDown={onScanKeyDown}
@@ -250,7 +278,7 @@ const LabelPrint: React.FC = () => {
                 {s.rows.length === 0 ? (
                   <tr>
                     <td colSpan={columns.length + 1} className="purchase-table-empty">
-                      바코드를 스캔하세요 — 주문번호를 스캔했다면 [주문번호 변환] 으로 바코드를 불러옵니다
+                      바코드나 옵션 ID 를 스캔하세요 — 주문번호를 스캔했다면 [주문번호 변환] 으로 바코드를 불러옵니다
                     </td>
                   </tr>
                 ) : (
@@ -269,6 +297,7 @@ const LabelPrint: React.FC = () => {
                               </td>
                             )
                           }
+                          if (c.key === 'scan') return <ScanCell key={c.key} row={row} />
                           if (c.key === 'status') {
                             return (
                               <td key={c.key} title={view.title}>
@@ -285,7 +314,7 @@ const LabelPrint: React.FC = () => {
                               key={c.key}
                               className={[c.isText ? 'col-product' : '', c.key === 'qty' ? 'lpr-col-qty' : '']
                                 .filter(Boolean).join(' ') || undefined}
-                              title={c.isText || c.key === 'scan' ? text : undefined}
+                              title={c.isText ? text : undefined}
                             >
                               {text}
                             </td>

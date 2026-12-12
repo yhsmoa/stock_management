@@ -10,6 +10,11 @@
 //     · 순서대로 → 모으기 로 바꾸면 지금 있는 줄을 모으기 규칙으로 합친다 (collectScanRows).
 //       모으기 → 순서대로 는 있는 줄을 그대로 두고 다음 스캔부터 적용한다
 //
+//   ── 옵션 ID 로 스캔 (2026-12-12) ──
+//     바코드로 못 찾은 옵션 ID 는 그 옵션(없으면 같은 상품 · 같은 옵션명의 옵션)의 바코드로 찾는다
+//     (규칙 labelOptionIdRules.ts). 찾은 줄은 바코드가 정해진 줄이라 이후(인쇄 · 합치기 · 라벨 정보)는
+//     바코드로 스캔한 줄과 같다. 어떻게 찾았는지는 줄의 via 에 남겨 표에 보여 준다 (applyOptionIdLookup)
+//
 //   ── 라벨 정보 저장 (2026-12-12) ──
 //     줄에서 빠진 혼용률 · 권장연령을 받아 저장하면(si_item_info) 같은 바코드의 모든 줄에
 //     applyLabelInfo 와 같은 규칙으로 싣는다 (applySavedLabelInfo)
@@ -17,6 +22,7 @@
 
 import type { LabelPrintItem } from './labelPrintService'
 import { isRealComposition } from './coupangNotices'
+import type { OptionIdMatch, OptionIdVia } from './labelOptionIdRules'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 /** 쿠팡 S바코드 — 'S' + 숫자 (예: S0029272593586) */
@@ -44,6 +50,8 @@ export type LabelScanStatus =
   | { kind: 'orderMissing' }                         // 변환: 그 주문번호가 없음
   | { kind: 'orderNoBarcode' }                       // 변환: 주문은 있는데 바코드가 비어 있음
   | { kind: 'orderAmbiguous'; barcodes: string[] }   // 변환: 한 주문번호에 바코드가 여러 개 (세트 구성품)
+  | { kind: 'optionNoBarcode'; optionName: string }  // 옵션 ID: 옵션은 있지만 바코드도, 같은 상품의 같은 옵션도 없음
+  | { kind: 'optionAmbiguous'; optionName: string; barcodes: string[] } // 옵션 ID: 같은 상품 · 같은 옵션명의 바코드가 여러 개
   | { kind: 'error'; message: string }               // 조회 실패 — 다시 시도할 수 있다
 
 /** 스캔 목록의 한 줄 */
@@ -59,6 +67,8 @@ export interface LabelScanRow {
   status: LabelScanStatus
   /** 인쇄 항목 — status 가 ready 일 때만. 장수는 qty 를 쓴다 (item.qty 는 1) */
   item: LabelPrintItem | null
+  /** 옵션 ID 로 바코드를 정한 줄이면 어떻게 정했는지 (표에 보여 준다), 아니면 null */
+  via: OptionIdVia | null
 }
 
 /** 스캔 방식 — 모으기 / 순서대로 */
@@ -143,6 +153,7 @@ const newLoadingRow = (scan: string, id: number): LabelScanRow => ({
   qty: 1,
   status: { kind: 'loading' },
   item: null,
+  via: null,
 })
 
 /** 인쇄 항목 복사 — data 까지 새 객체 (줄마다 따로 고쳐도 서로 번지지 않게) */
@@ -168,6 +179,27 @@ export function applyProductLookup(row: LabelScanRow, barcode: string, item: Lab
   return row.barcode
     ? { ...row, item: null, status: { kind: 'noProduct' } }
     : { ...row, item: null, status: { kind: 'needsConvert' } }
+}
+
+/**
+ * 옵션 ID 조회 결과를 줄에 반영한다 (바코드로는 못 찾은 줄)
+ * - 바코드를 정했으면 그 바코드로 찾은 상품을 바코드 스캔과 같은 규칙으로 (applyProductLookup — 없으면 '상품 없음')
+ * - 정하지 못했으면 그 사유 (바코드 없음 · 바코드 여러 개) — 주문번호 변환 대상이 아니다
+ */
+export function applyOptionIdLookup(row: LabelScanRow, match: OptionIdMatch, item: LabelPrintItem | undefined): LabelScanRow {
+  switch (match.kind) {
+    case 'found':
+      return applyProductLookup({ ...row, barcode: match.barcode, via: match.via }, match.barcode, item)
+    case 'noBarcode':
+      return { ...row, item: null, via: null, status: { kind: 'optionNoBarcode', optionName: match.optionName } }
+    case 'ambiguous':
+      return {
+        ...row,
+        item: null,
+        via: null,
+        status: { kind: 'optionAmbiguous', optionName: match.optionName, barcodes: match.barcodes },
+      }
+  }
 }
 
 /** 목록의 수량 합 */

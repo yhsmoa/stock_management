@@ -5,6 +5,8 @@
 //   ── 스캔 값 한 개가 거치는 길 ──
 //     ① 이 계정 상품에서 바코드로 찾는다 → 찾으면 라벨 정보까지 채운다
 //        (쿠팡 S바코드는 대부분 여기서 끝난다)
+//     ①-2 못 찾았고 옵션 ID 처럼 생긴 값(숫자 10~11자리)이면 옵션 ID 로 바코드를 정해 ①과 같은 라벨을 만든다
+//        — 그 옵션의 바코드, 없으면 같은 상품 · 같은 옵션명의 바코드 옵션 (lookupOptionIdScan, 규칙 labelOptionIdRules.ts)
 //     ② 못 찾았고 S바코드가 아니면 '주문번호'일 수 있다 → [주문번호 변환] 을 기다린다
 //     ③ [주문번호 변환] = 주문 DB(ft_order_items)에서 주문번호(product_no) · 품목번호(item_no)로
 //        바코드를 찾고, 그 바코드로 ①을 다시 한다
@@ -28,6 +30,8 @@ import { orderSupabase, isOrderSupabaseConfigured } from './orderSupabase'
 import { compareIdText } from './stockImportService'
 import { toLabelPrintItems, applyLabelInfo, type LabelSourceItem } from './labelService'
 import type { LabelPrintItem } from './labelPrintService'
+import { idOf, productIdOf } from './compositionFillRules'
+import { resolveOptionIdMatch, type OptionIdMatch, type OptionIdRow } from './labelOptionIdRules'
 import {
   COUPANG_LABEL_COLUMNS,
   fetchCoupangLabelRows,
@@ -43,6 +47,8 @@ const PAGE_SIZE = 1000   // PostgREST 기본 반환 상한 — 조회 루프 단
 const IN_CHUNK = 100
 /** 사입관리 행에서 라벨 원천 값에 쓰는 열 (RgLabelRow) + 정렬용 id */
 const RG_LABEL_COLUMNS = 'id, barcode, seller_product_name, option_name, vendor_item_id, sale_price'
+/** 옵션 ID 스캔 — 한 상품의 옵션 행에서 쓰는 열만 (고시정보 JSON 은 받지 않는다) */
+const OPTION_ID_COLUMNS = 'option_id, item_id, product_id, barcode, option_name'
 
 // ══════════════════════════════════════════════════════════════════
 // 타입
@@ -167,6 +173,127 @@ export async function buildScanLabelItems(
   }
   if (byBarcode.size > 0) await applyLabelInfo(Array.from(byBarcode.values()), userId)
   return byBarcode
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 조회: 옵션 ID → 바코드 → 라벨 (바코드로 못 찾은 옵션 ID 처럼 생긴 값)
+//   · 그 옵션 행: 상품관리 option_id · 사입관리 vendor_item_id (toSourceItem 의 연결 키) — 둘 다 이 계정만
+//   · 그 옵션에 바코드가 없으면 같은 상품의 옵션 행: 등록상품 ID((user_id, item_id) 인덱스) ·
+//     노출상품 ID(숫자인 값만 — 칸 밀린 행) 로 읽고, 바코드 있는 행만 받는다
+//   · 바코드를 정하면 buildScanLabelItems 로 바코드 스캔과 같은 항목을 만든다
+// ══════════════════════════════════════════════════════════════════
+
+type OptionIdDbRow = {
+  option_id: string | number
+  item_id: string | number | null
+  product_id: string | number | null
+  barcode: string | null
+  option_name: string | null
+}
+
+const toOptionIdRow = (r: OptionIdDbRow): OptionIdRow => ({
+  optionId: String(r.option_id),
+  itemId: r.item_id == null ? null : String(r.item_id),
+  productId: r.product_id == null ? null : String(r.product_id),
+  barcode: r.barcode,
+  optionName: r.option_name,
+})
+
+/** 상품관리 옵션 행 — column = value (이 계정, 1000행 루프). withBarcodeOnly 면 바코드 있는 행만 */
+async function fetchOptionRowsBy(
+  userId: string,
+  column: 'option_id' | 'item_id' | 'product_id',
+  value: string,
+  withBarcodeOnly: boolean,
+): Promise<OptionIdRow[]> {
+  const out: OptionIdRow[] = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabase
+      .from('si_coupang_items')
+      .select(OPTION_ID_COLUMNS)
+      .eq('user_id', userId)
+      .eq(column, value)
+    if (withBarcodeOnly) query = query.not('barcode', 'is', null)
+    const { data, error } = await query
+      .order('option_id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+    if (error) {
+      console.error(`[fetchOptionRowsBy:${column}]`, error)
+      throw error
+    }
+    const rows = (data ?? []) as unknown as OptionIdDbRow[]
+    out.push(...rows.map(toOptionIdRow))
+    if (rows.length < PAGE_SIZE) break
+  }
+  return out
+}
+
+/** 사입관리에서 옵션 ID 로 — 바코드 있는 행이 우선, 같으면 id 가 앞선 행 (늘 같은 결과). 없으면 undefined */
+async function fetchRgByOptionId(
+  userId: string,
+  optionId: string,
+): Promise<{ barcode: string; optionName: string } | undefined> {
+  let picked: { barcode: string; optionName: string } | undefined
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('si_rg_items')
+      .select('id, barcode, option_name')
+      .eq('user_id', userId)
+      .eq('vendor_item_id', optionId)
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+    if (error) {
+      console.error('[fetchRgByOptionId]', error)
+      throw error
+    }
+    const rows = (data ?? []) as { barcode: string | null; option_name: string | null }[]
+    for (const row of rows) {
+      const candidate = { barcode: (row.barcode ?? '').trim(), optionName: (row.option_name ?? '').trim() }
+      if (!picked || (!picked.barcode && candidate.barcode)) picked = candidate
+    }
+    if (rows.length < PAGE_SIZE) break
+  }
+  return picked
+}
+
+/**
+ * 옵션 ID → 바코드 → 라벨 항목. 옵션 ID 로도 못 찾으면 null.
+ * 조회에 실패하면 throw — 일부만 받은 결과로 '바코드 없음' 이라고 하지 않는다.
+ * @param optionId isOptionIdLike 를 통과한 값 (바코드로 먼저 찾아 못 찾은 값)
+ */
+export async function lookupOptionIdScan(
+  userId: string,
+  optionId: string,
+): Promise<{ match: OptionIdMatch; item: LabelPrintItem | undefined } | null> {
+  if (!userId) throw new Error('로그인 정보가 없습니다. 다시 로그인해주세요.')
+  const id = optionId.trim()
+
+  // ── 1) 그 옵션 행 (상품관리 · 사입관리) ──
+  const [optionRows, rgFound] = await Promise.all([
+    fetchOptionRowsBy(userId, 'option_id', id, false),
+    fetchRgByOptionId(userId, id),
+  ])
+  const option = optionRows[0]
+
+  // ── 2) 바코드가 없으면 같은 상품의 바코드 있는 옵션 행 ──
+  let candidates: OptionIdRow[] = []
+  if (option && !(option.barcode ?? '').trim() && !rgFound?.barcode) {
+    const itemId = idOf(option.itemId)
+    const productId = productIdOf(option.productId)
+    const [byItem, byProduct] = await Promise.all([
+      itemId ? fetchOptionRowsBy(userId, 'item_id', itemId, true) : Promise.resolve([]),
+      productId ? fetchOptionRowsBy(userId, 'product_id', productId, true) : Promise.resolve([]),
+    ])
+    candidates = [...byItem, ...byProduct]
+  }
+
+  const match = resolveOptionIdMatch(id, option, rgFound, candidates)
+  if (!match) return null
+  if (match.kind !== 'found') return { match, item: undefined }
+
+  // ── 3) 정한 바코드로 바코드 스캔과 같은 항목 ──
+  const items = await buildScanLabelItems(userId, [match.barcode])
+  return { match, item: items.get(match.barcode) }
 }
 
 // ══════════════════════════════════════════════════════════════════
