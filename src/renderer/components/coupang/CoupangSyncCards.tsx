@@ -6,6 +6,7 @@
      줄인 내용(단계가 받는 값 · 끊겼을 때 이어 받는 방법 · 옵션 수)은 마우스를 올리면 보인다
    - 진행 중이면 카드 아래 가장자리에 진행 막대
    - 다른 창 · 화면에서 진행 중이면 버튼을 잠근다 (locked)
+   - 상세 카드에 [혼용률 채우기] (2026-12-12) — 쿠팡 API 가 아니라 주문 내역으로 라벨 혼용률 빈칸을 채운다
    ================================================================ */
 
 import React from 'react'
@@ -23,6 +24,10 @@ interface Props {
   onListSync: () => void
   onDetailSync: () => void
   onStatusCheck: () => void
+  /** [혼용률 채우기] — 주문 내역으로 라벨 혼용률 빈칸 채우기 */
+  onCompositionFill: () => void
+  /** 혼용률 채우기가 진행 중 (버튼 잠금) */
+  compositionFillRunning: boolean
 }
 
 /** 끊긴 실행을 다시 누르면 어떻게 이어지는지 */
@@ -123,7 +128,9 @@ function SyncCard({ step, stepHint, value, valueWarn, lead, run, kind, action }:
 // 카드 3장
 // ══════════════════════════════════════════════════════════════════
 
-const CoupangSyncCards: React.FC<Props> = ({ summary, latestRuns, busy, locked, onListSync, onDetailSync, onStatusCheck }) => {
+const CoupangSyncCards: React.FC<Props> = ({
+  summary, latestRuns, busy, locked, onListSync, onDetailSync, onStatusCheck, onCompositionFill, compositionFillRunning,
+}) => {
   const total = summary?.totalRows ?? 0
   const checked = summary ? summary.totalRows - summary.statusUnchecked : 0
   const detailReceived = summary ? summary.totalRows - summary.detailMissing : 0
@@ -155,7 +162,20 @@ const CoupangSyncCards: React.FC<Props> = ({ summary, latestRuns, busy, locked, 
           : undefined}
         run={latestRuns.detail}
         kind="detail"
-        action={<button type="button" className="cp-btn cp-btn-xs cp-btn-primary" disabled={locked} title={lockTitle} onClick={onDetailSync}>상세 받기</button>}
+        action={(
+          <>
+            <button type="button" className="cp-btn cp-btn-xs cp-btn-primary" disabled={locked} title={lockTitle} onClick={onDetailSync}>상세 받기</button>
+            <button
+              type="button"
+              className="cp-btn cp-btn-xs"
+              disabled={locked || compositionFillRunning}
+              title={lockTitle ?? '라벨 혼용률이 없는 바코드를 중국 주문 내역 · 같은 상품의 다른 옵션 값으로 채웁니다 (미리 보기 후 저장)'}
+              onClick={onCompositionFill}
+            >
+              혼용률 채우기(주문내역)
+            </button>
+          </>
+        )}
       />
 
       {/* ── 3 · 판매상태 ── */}

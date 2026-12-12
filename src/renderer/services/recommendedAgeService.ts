@@ -50,8 +50,8 @@ function chunk<T>(arr: readonly T[], n: number): T[][] {
 //   분류는 받은 뒤 여기서 거른다.
 // ══════════════════════════════════════════════════════════════════
 
-/** 계정의 등록상품 ID 전부 (인덱스 순서 그대로 — item_id 만 읽는다) */
-async function fetchAllItemIds(userId: string): Promise<string[]> {
+/** 계정의 등록상품 ID 전부 (인덱스 순서 그대로 — item_id 만 읽는다). compositionFillService 도 같이 쓴다 */
+export async function fetchAllItemIds(userId: string): Promise<string[]> {
   const ids = new Set<string>()
   for (let from = 0; ; from += PAGE_ROWS) {
     const { data, error } = await supabase

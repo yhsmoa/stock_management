@@ -4,6 +4,7 @@
    - 상태·동작은 useCoupangManagement, 데이터는 services/coupangProductService
    - 화면: 머리(제목 · 설명 · 엑셀 보조) → 동기화 3단계 카드(한 줄) → 필터(+ 목록 요약) → 선택 작업 막대 → 목록 → 페이지
    - 목록은 상품 단위 페이지(50개 · 이전/다음), 상품은 기본 접힘 · 옵션은 옵션명 순 (2026-10-20)
+   - [혼용률 채우기(주문내역)] 는 useCompositionFill + CoupangCompositionFillModal (2026-12-12)
    ================================================================ */
 
 import React from 'react'
@@ -15,6 +16,8 @@ import CoupangProductTable from '../components/coupang/CoupangProductTable'
 import CoupangProductDetailPanel from '../components/coupang/CoupangProductDetailPanel'
 import CoupangSyncModal from '../components/coupang/CoupangSyncModal'
 import CoupangDetailScopeModal from '../components/coupang/CoupangDetailScopeModal'
+import CoupangCompositionFillModal from '../components/coupang/CoupangCompositionFillModal'
+import { useCompositionFill } from '../components/coupang/useCompositionFill'
 import CoupangChangeModal from '../components/coupang/CoupangChangeModal'
 import CoupangClassifyModal from '../components/coupang/CoupangClassifyModal'
 import CoupangExcelResultModal from '../components/coupang/CoupangExcelResultModal'
@@ -24,6 +27,7 @@ import './CoupangManagement.css'
 
 const CoupangManagement: React.FC = () => {
   const s = useCoupangManagement()
+  const compositionFill = useCompositionFill(s.userId, s.reload)
 
   // 파일 입력 — 같은 파일을 다시 올릴 수 있게 value 를 비운다
   const onFile = (handler: (file: File) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -66,6 +70,8 @@ const CoupangManagement: React.FC = () => {
         onListSync={s.runListSync}
         onDetailSync={s.openDetailSync}
         onStatusCheck={() => s.runStatusCheck('stale')}
+        onCompositionFill={compositionFill.open}
+        compositionFillRunning={compositionFill.running}
       />
 
       {/* ── 필터 ── */}
@@ -145,6 +151,9 @@ const CoupangManagement: React.FC = () => {
       {/* ── 모달 ── */}
       {s.detailScope.open && (
         <CoupangDetailScopeModal counts={s.detailScope.counts} onConfirm={s.confirmDetailScope} onClose={s.closeDetailScope} />
+      )}
+      {compositionFill.state.phase !== 'closed' && (
+        <CoupangCompositionFillModal state={compositionFill.state} onConfirm={compositionFill.confirm} onClose={compositionFill.close} />
       )}
       {s.progress && <CoupangSyncModal progress={s.progress} onAbort={s.abortSync} onClose={s.closeProgress} />}
       {s.changeKind && (
