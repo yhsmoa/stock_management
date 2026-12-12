@@ -19,7 +19,8 @@
 //     labelService 의 순서 그대로: toLabelPrintItems → applyLabelInfo → splitPrintableLabelItems
 //     (성인 = 혼용률 / 키즈 = 혼용률 + 권장연령)
 //
-//   목록 규칙(addScanRow 등)은 순수 함수다. 화면 상태 · 동작은 pages/useLabelPrint.ts.
+//   목록 규칙(스캔 방식 · 인쇄 순서 · 상태)은 순수 함수 services/labelScanRules.ts,
+//   화면 상태 · 동작은 pages/useLabelPrint.ts.
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabase } from './supabase'
@@ -40,8 +41,6 @@ import {
 const PAGE_SIZE = 1000   // PostgREST 기본 반환 상한 — 조회 루프 단위
 /** in() 한 번에 넣는 값 수 (URL 길이 제한) */
 const IN_CHUNK = 100
-/** 쿠팡 S바코드 — 'S' + 숫자 (예: S0029272593586) */
-const S_BARCODE = /^S\d+$/i
 /** 사입관리 행에서 라벨 원천 값에 쓰는 열 (RgLabelRow) + 정렬용 id */
 const RG_LABEL_COLUMNS = 'id, barcode, seller_product_name, option_name, vendor_item_id, sale_price'
 
@@ -49,135 +48,11 @@ const RG_LABEL_COLUMNS = 'id, barcode, seller_product_name, option_name, vendor_
 // 타입
 // ══════════════════════════════════════════════════════════════════
 
-/** 목록 한 줄의 상태 */
-export type LabelScanStatus =
-  | { kind: 'loading' }                              // 상품을 찾는 중
-  | { kind: 'ready' }                                // 상품을 찾음 (item 이 있다)
-  | { kind: 'needsConvert' }                         // 바코드로는 없음 — [주문번호 변환] 대상
-  | { kind: 'noProduct' }                            // 바코드는 알지만 이 계정 상품에 없음
-  | { kind: 'orderMissing' }                         // 변환: 그 주문번호가 없음
-  | { kind: 'orderNoBarcode' }                       // 변환: 주문은 있는데 바코드가 비어 있음
-  | { kind: 'orderAmbiguous'; barcodes: string[] }   // 변환: 한 주문번호에 바코드가 여러 개 (세트 구성품)
-  | { kind: 'error'; message: string }               // 조회 실패 — 다시 시도할 수 있다
-
-/** 스캔 목록의 한 줄 — 스캔 값마다 하나 */
-export interface LabelScanRow {
-  /** 줄을 만들 때마다 새로 받는 번호 — 늦게 끝난 조회가 다른 줄을 고치지 않게 한다 */
-  id: number
-  /** 스캔한 값 (목록 안에서 유일) */
-  scan: string
-  /** 확정된 바코드 ('' = 아직 모름) */
-  barcode: string
-  /** 스캔 횟수 = 기본 장수 (모달에서 고칠 수 있다) */
-  qty: number
-  status: LabelScanStatus
-  /** 인쇄 항목 — status 가 ready 일 때만. 장수는 qty 를 쓴다 (item.qty 는 1) */
-  item: LabelPrintItem | null
-}
-
 /** 주문번호 → 바코드 */
 export type OrderBarcodeMatch =
   | { kind: 'found'; barcode: string }
   | { kind: 'noBarcode' }
   | { kind: 'ambiguous'; barcodes: string[] }
-
-/** [주문번호 변환] 대상 상태 — 바코드를 아직 모르는 줄 (조회 중 · 조회 실패는 제외) */
-const CONVERTIBLE_KINDS: ReadonlySet<LabelScanStatus['kind']> = new Set([
-  'needsConvert',
-  'orderMissing',
-  'orderNoBarcode',
-  'orderAmbiguous',
-])
-
-// ══════════════════════════════════════════════════════════════════
-// 순수 함수: 스캔 값
-// ══════════════════════════════════════════════════════════════════
-
-export const isSBarcode = (value: string): boolean => S_BARCODE.test(value)
-
-/** 입력값 → 스캔 값 (앞뒤 공백 제거, S바코드는 대문자로 — DB 의 S바코드는 모두 대문자) */
-export function normalizeScan(raw: string): string {
-  const value = raw.trim()
-  return isSBarcode(value) ? value.toUpperCase() : value
-}
-
-/** 주문 DB 조회 키 — 주문번호 · 품목번호는 모두 대문자다 (예: BZ-261211-0001, BZ-261211-0001-A01) */
-export const orderKeyOf = (scan: string): string => scan.trim().toUpperCase()
-
-// ══════════════════════════════════════════════════════════════════
-// 순수 함수: 스캔 목록
-// ══════════════════════════════════════════════════════════════════
-
-/** [주문번호 변환] 대상인지 */
-export const isConvertible = (row: LabelScanRow): boolean =>
-  row.barcode === '' && CONVERTIBLE_KINDS.has(row.status.kind)
-
-/**
- * 스캔 1회를 목록에 반영한다 — 최신이 맨 위
- * - 같은 스캔 값의 줄이 있으면 수량 +1 하고 맨 위로 (found = 그 줄)
- * - 없으면 '찾는 중' 인 새 줄을 맨 위에 (found = null — 호출하는 쪽이 조회를 시작한다)
- * scan 은 normalizeScan 을 거친 값이어야 한다.
- */
-export function addScanRow(
-  rows: readonly LabelScanRow[],
-  scan: string,
-  newId: number,
-): { rows: LabelScanRow[]; found: LabelScanRow | null } {
-  const found = rows.find((r) => r.scan === scan) ?? null
-  if (found) {
-    const top: LabelScanRow = { ...found, qty: found.qty + 1 }
-    return { rows: [top, ...rows.filter((r) => r.id !== found.id)], found: top }
-  }
-  const top: LabelScanRow = {
-    id: newId,
-    scan,
-    // S바코드는 스캔 값이 곧 바코드다
-    barcode: isSBarcode(scan) ? scan : '',
-    qty: 1,
-    status: { kind: 'loading' },
-    item: null,
-  }
-  return { rows: [top, ...rows], found: null }
-}
-
-/** id 가 같은 줄만 고친다 (그사이 지워졌으면 아무 일도 없다) */
-export function patchScanRow(
-  rows: readonly LabelScanRow[],
-  id: number,
-  patch: (row: LabelScanRow) => LabelScanRow,
-): LabelScanRow[] {
-  return rows.map((r) => (r.id === id ? patch(r) : r))
-}
-
-/**
- * 상품 조회 결과를 줄에 반영한다
- * - 찾았으면 ready
- * - 못 찾았으면: 바코드를 아는 줄(S바코드 · 변환된 줄) = '상품 없음', 모르는 줄 = [주문번호 변환] 대상
- */
-export function applyProductLookup(row: LabelScanRow, barcode: string, item: LabelPrintItem | undefined): LabelScanRow {
-  if (item) return { ...row, barcode, item, status: { kind: 'ready' } }
-  return row.barcode
-    ? { ...row, item: null, status: { kind: 'noProduct' } }
-    : { ...row, item: null, status: { kind: 'needsConvert' } }
-}
-
-/**
- * 같은 바코드의 인쇄 항목을 하나로 합친다 (장수는 더하고, 순서는 처음 나온 자리)
- * - 한 상품을 바코드로도 주문번호로도 스캔하면 줄은 둘이지만 라벨은 같다
- */
-export function mergeLabelItemsByBarcode(items: readonly LabelPrintItem[]): LabelPrintItem[] {
-  const merged = new Map<string, LabelPrintItem>()
-  for (const item of items) {
-    const barcode = String(item.data.barcode ?? '')
-    const prev = merged.get(barcode)
-    if (prev) prev.qty += item.qty
-    else merged.set(barcode, { ...item })
-  }
-  return Array.from(merged.values())
-}
-
-/** 목록의 수량 합 */
-export const sumScanQty = (rows: readonly LabelScanRow[]): number => rows.reduce((sum, r) => sum + r.qty, 0)
 
 // ══════════════════════════════════════════════════════════════════
 // 조회: 바코드 → 라벨 원천 값 (이 계정 상품)

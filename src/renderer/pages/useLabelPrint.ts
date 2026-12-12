@@ -1,10 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
 // useLabelPrint — 상품라벨(/label-print — 라벨 출력 › 상품라벨) 화면 상태 · 동작
 //   - 스캔(입력 + Enter): 목록 맨 위에 줄을 넣고 이 계정 상품에서 바코드로 찾는다
-//       · 같은 값을 또 스캔하면 수량 +1 (조회 실패였던 줄은 다시 찾는다)
+//       · 모으기(기본): 같은 값을 또 스캔하면 수량 +1 (조회 실패였던 줄은 다시 찾는다)
+//       · 순서대로: 스캔할 때마다 새 줄 — 인쇄 순서 = 스캔 순서. 방식은 이 브라우저에 기억한다
 //   - [주문번호 변환]: 바코드를 못 찾은 줄(주문번호로 보이는 값)을 주문 DB 에서 바코드로 바꾼 뒤 상품을 찾는다
+//   - 빠진 라벨 정보(혼용률 · 키즈 권장연령) 저장: 줄에서 받아 si_item_info 에 빈칸만 쓰고 같은 바코드의 줄에 싣는다
 //   - [라벨출력]: 인쇄 직전에 라벨 정보를 새로 읽고, 출력 조건에 걸린 줄을 빼고 모달을 연다
-//   목록은 화면 상태다 (DB 에 쓰지 않는다). 규칙 · 조회는 services/labelScanService.ts.
+//   목록은 화면 상태다 (라벨 정보 저장 말고는 DB 에 쓰지 않는다).
+//   규칙은 services/labelScanRules.ts (순수 함수), 조회는 services/labelScanService.ts.
 //
 //   조회가 끝나기 전에 줄이 지워지거나 다시 만들어질 수 있어서, 결과는 줄 번호(id)로만 반영한다.
 //   rowsRef 는 방금 반영한 목록을 바로 읽기 위한 것 — 스캔이 연달아 들어와도 같은 값을 두 줄로 만들지 않는다.
@@ -13,26 +16,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getOrderUserId } from '../services/supabase'
 import { isOrderSupabaseConfigured } from '../services/orderSupabase'
-import type { LabelPrintItem } from '../services/labelPrintService'
+import { itemAudience, type LabelPrintItem } from '../services/labelPrintService'
 import {
   blockedLabelSummary,
   getCurrentLabelAccount,
   labelItemBlockReason,
   splitPrintableLabelItems,
 } from '../services/labelService'
+import { buildScanLabelItems, fetchOrderBarcodes } from '../services/labelScanService'
+import { saveMissingLabelInfo } from '../services/productLabelInfoService'
 import {
-  addScanRow,
+  DEFAULT_LABEL_SCAN_MODE,
+  addScanRowInMode,
   applyProductLookup,
-  buildScanLabelItems,
-  fetchOrderBarcodes,
-  mergeLabelItemsByBarcode,
+  applySavedLabelInfo,
+  collectScanRows,
   isConvertible,
+  isLabelScanMode,
+  mergeLabelItemsByBarcode,
   normalizeScan,
   orderKeyOf,
+  patchLookupResult,
   patchScanRow,
+  rowsInPrintOrder,
   sumScanQty,
+  type LabelInfoSaveOutcome,
+  type LabelScanMode,
   type LabelScanRow,
-} from '../services/labelScanService'
+  type SavedLabelInfo,
+} from '../services/labelScanRules'
 
 // ── 타입 ──────────────────────────────────────────────────────────
 /** 입력폼 아래 안내 한 줄 */
@@ -53,6 +65,19 @@ const LOGIN_REQUIRED = '로그인 정보가 없습니다. 다시 로그인해주
 
 const errorText = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e))
 
+// ── 스캔 방식 기억 (이 브라우저) ──────────────────────────────────
+//   계정과 무관한 작업 방식이라 사용자 구분 없이 둔다 (홈 순위 기준 home_ranking_basis 와 같은 성격)
+const SCAN_MODE_STORAGE_KEY = 'label_print_scan_mode'
+
+const readScanMode = (): LabelScanMode => {
+  try {
+    const saved = localStorage.getItem(SCAN_MODE_STORAGE_KEY)
+    return isLabelScanMode(saved) ? saved : DEFAULT_LABEL_SCAN_MODE
+  } catch {
+    return DEFAULT_LABEL_SCAN_MODE
+  }
+}
+
 export function useLabelPrint() {
   // ═══════════════════════════════════════════════════════════════
   // 상태
@@ -67,6 +92,8 @@ export function useLabelPrint() {
   const busyRef = useRef(false)          // 변환 · 인쇄 준비의 재진입 방지
   const [modal, setModal] = useState<PrintModalState>(CLOSED_MODAL)
   const scanRef = useRef<HTMLInputElement>(null)
+  const [scanMode, setScanModeState] = useState<LabelScanMode>(readScanMode)
+  const scanModeRef = useRef<LabelScanMode>(scanMode)
 
   /** 목록을 바꾼다 — ref 를 먼저 고쳐서 바로 다음 스캔이 새 목록을 본다 */
   const updateRows = useCallback((fn: (prev: LabelScanRow[]) => LabelScanRow[]) => {
@@ -81,19 +108,23 @@ export function useLabelPrint() {
   // 상품 찾기 (줄 하나)
   // ═══════════════════════════════════════════════════════════════
 
-  /** 그 줄의 바코드(모르면 스캔 값)로 상품을 찾아 반영한다 */
+  /**
+   * 그 줄의 바코드(모르면 스캔 값)로 상품을 찾아 반영한다.
+   * 같은 스캔 값으로 조회를 기다리던 줄(순서대로 방식)에도 같은 결과를 넣는다 — patchLookupResult
+   */
   const lookupRow = useCallback(async (rowId: number, code: string) => {
+    const scan = rowsRef.current.find((r) => r.id === rowId)?.scan ?? code
     const account = getCurrentLabelAccount()
     if (!account) {
-      updateRows((prev) => patchScanRow(prev, rowId, (r) => ({ ...r, item: null, status: { kind: 'error', message: LOGIN_REQUIRED } })))
+      updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => ({ ...r, item: null, status: { kind: 'error', message: LOGIN_REQUIRED } })))
       return
     }
     try {
       const items = await buildScanLabelItems(account.id, [code])
-      updateRows((prev) => patchScanRow(prev, rowId, (r) => applyProductLookup(r, code, items.get(code))))
+      updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => applyProductLookup(r, code, items.get(code))))
     } catch (e) {
       console.error('[useLabelPrint] 상품 조회 실패:', e)
-      updateRows((prev) => patchScanRow(prev, rowId, (r) => ({ ...r, item: null, status: { kind: 'error', message: errorText(e) } })))
+      updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => ({ ...r, item: null, status: { kind: 'error', message: errorText(e) } })))
     }
   }, [updateRows])
 
@@ -101,26 +132,47 @@ export function useLabelPrint() {
   // 입력
   // ═══════════════════════════════════════════════════════════════
 
-  /** Enter → 목록에 반영하고 (새 줄 · 조회 실패였던 줄이면) 상품을 찾는다 */
-  const submitScan = useCallback(() => {
-    const scan = normalizeScan(scanInput)
+  /** 스캔 값 하나를 지금 방식으로 목록에 반영하고, 조회가 필요한 줄이면 상품을 찾는다 */
+  const addScan = useCallback((raw: string) => {
+    const scan = normalizeScan(raw)
     if (!scan) return
-    setScanInput('')
     setNotice(null)
-
-    const { rows: next, found } = addScanRow(rowsRef.current, scan, nextIdRef.current)
+    const { rows: next, lookup } = addScanRowInMode(rowsRef.current, scan, nextIdRef.current, scanModeRef.current)
+    nextIdRef.current += 1   // 새 줄을 안 만들었어도 번호는 넘긴다 (번호는 겹치지만 않으면 된다)
     updateRows(() => next)
-    if (!found) {
-      const rowId = nextIdRef.current
-      nextIdRef.current += 1
-      void lookupRow(rowId, scan)
-      return
+    if (lookup) void lookupRow(lookup.rowId, lookup.code)
+  }, [updateRows, lookupRow])
+
+  /** 스캔 칸 Enter */
+  const submitScan = useCallback(() => {
+    if (!normalizeScan(scanInput)) return
+    setScanInput('')
+    addScan(scanInput)
+  }, [scanInput, addScan])
+
+  /** 라벨 정보 입력 칸에 들어온 스캐너 입력 → 스캔으로 넘기고 스캔 칸으로 돌아간다 */
+  const submitScanFromElsewhere = useCallback((raw: string) => {
+    addScan(raw)
+    scanRef.current?.focus()
+  }, [addScan])
+
+  // ═══════════════════════════════════════════════════════════════
+  // 스캔 방식 (모으기 / 순서대로)
+  //   순서대로 → 모으기: 있는 줄을 모으기 규칙으로 합친다 (같은 값 수량 합산)
+  //   모으기 → 순서대로: 있는 줄은 그대로, 다음 스캔부터
+  // ═══════════════════════════════════════════════════════════════
+  const setScanMode = useCallback((next: LabelScanMode) => {
+    if (busyRef.current || next === scanModeRef.current) return
+    scanModeRef.current = next
+    setScanModeState(next)
+    if (next === 'collect') updateRows((prev) => collectScanRows(prev))
+    try {
+      localStorage.setItem(SCAN_MODE_STORAGE_KEY, next)
+    } catch {
+      // 저장소를 못 쓰면 기억만 안 될 뿐이다
     }
-    if (found.status.kind === 'error') {
-      updateRows((prev) => patchScanRow(prev, found.id, (r) => ({ ...r, status: { kind: 'loading' } })))
-      void lookupRow(found.id, found.barcode || found.scan)
-    }
-  }, [scanInput, updateRows, lookupRow])
+    scanRef.current?.focus()
+  }, [updateRows])
 
   /** 조회 실패 줄 다시 찾기 */
   const retryRow = useCallback((rowId: number) => {
@@ -143,6 +195,30 @@ export function useLabelPrint() {
     updateRows(() => [])
     setNotice(null)
     scanRef.current?.focus()
+  }, [updateRows])
+
+  // ═══════════════════════════════════════════════════════════════
+  // 빠진 라벨 정보 저장 (줄의 입력 칸)
+  //   si_item_info 의 빈칸만 쓰고(productLabelInfoService.saveMissingLabelInfo), 저장 뒤의 값을
+  //   같은 바코드의 모든 줄에 싣는다. 인쇄 직전 재확인은 [라벨출력] 이 그대로 한다
+  // ═══════════════════════════════════════════════════════════════
+  const saveLabelInfo = useCallback(async (barcode: string, values: Partial<SavedLabelInfo>): Promise<LabelInfoSaveOutcome> => {
+    const account = getCurrentLabelAccount()
+    if (!account) return { ok: false, message: LOGIN_REQUIRED }
+    try {
+      const saved = await saveMissingLabelInfo(account.id, barcode, values)
+      updateRows((prev) => applySavedLabelInfo(prev, barcode, saved))
+      scanRef.current?.focus()
+      return {
+        ok: true,
+        message: saved.skipped.length > 0
+          ? `저장했습니다 — ${saved.skipped.join(' · ')} 은(는) 그사이 다른 화면에서 입력된 값을 씁니다`
+          : '저장했습니다',
+      }
+    } catch (e) {
+      console.error('[useLabelPrint] 라벨 정보 저장 실패:', e)
+      return { ok: false, message: `저장하지 못했습니다: ${errorText(e)}` }
+    }
   }, [updateRows])
 
   // ═══════════════════════════════════════════════════════════════
@@ -188,12 +264,13 @@ export function useLabelPrint() {
       }
 
       // ── 3) 줄에 반영 (그사이 지워진 줄 · 이미 바뀐 줄은 건드리지 않는다) ──
-      const targetIds = new Set(targets.map((r) => r.id))
+      //   변환 중에 같은 값을 또 스캔한 줄(순서대로 방식)도 조회한 값이면 같이 바꾼다
+      const targetKeys = new Set(targets.map((r) => orderKeyOf(r.scan)))
       let converted = 0
       let missing = 0
       let needsCheck = 0
       updateRows((prev) => prev.map((row): LabelScanRow => {
-        if (!targetIds.has(row.id) || !isConvertible(row)) return row
+        if (!isConvertible(row) || !targetKeys.has(orderKeyOf(row.scan))) return row
         const match = matches.get(orderKeyOf(row.scan))
         if (!match) { missing += 1; return { ...row, status: { kind: 'orderMissing' } } }
         if (match.kind === 'noBarcode') { needsCheck += 1; return { ...row, status: { kind: 'orderNoBarcode' } } }
@@ -257,9 +334,10 @@ export function useLabelPrint() {
           : row,
       ))
 
-      // ── 표 순서대로, 장수 = 스캔 횟수 ──
+      // ── 인쇄 순서: 모으기 = 표 순서(위 → 아래), 순서대로 = 스캔 순서(아래 → 위). 장수 = 줄의 수량 ──
+      const mode = scanModeRef.current
       const latest = rowsRef.current
-      const candidates = latest.flatMap((row) =>
+      const candidates = rowsInPrintOrder(latest, mode).flatMap((row) =>
         readyIds.has(row.id) && row.status.kind === 'ready' && row.item ? [{ ...row.item, qty: row.qty }] : [],
       )
       const { printable: printableRows, blocked } = splitPrintableLabelItems(candidates)
@@ -269,12 +347,17 @@ export function useLabelPrint() {
         setNotice({ tone: 'error', text: '출력할 수 있는 상품이 없습니다. 표의 상태를 확인하세요.' })
         return
       }
-      // 같은 바코드가 여러 줄이면(바코드로 한 번 · 주문번호로 한 번) 한 항목으로 합친다 — 같은 라벨이다
-      const printable = mergeLabelItemsByBarcode(printableRows)
+      // 모으기: 같은 바코드가 여러 줄이면(바코드로 한 번 · 주문번호로 한 번) 한 항목으로 합친다 — 같은 라벨이다
+      // 순서대로: 합치지 않는다 — 줄 하나가 항목 하나 (인쇄 순서를 지킨다)
+      const printable = mode === 'collect' ? mergeLabelItemsByBarcode(printableRows) : printableRows
 
       const excluded = latest.length - printableRows.length
       const missingCode = printable.filter((it) => !String(it.data.item_code ?? '').trim()).length
       const notes: string[] = []
+      // 성인 · 키즈는 양식(템플릿)이 달라 인쇄 작업이 나뉜다 — 양식 안에서만 스캔 순서가 지켜진다
+      if (mode === 'sequence' && new Set(printable.map(itemAudience)).size > 1) {
+        notes.push('성인 · 키즈 상품이 섞여 있어 양식별로 나뉘어 찍힙니다 (양식 안에서는 스캔 순서).')
+      }
       if (excluded > 0) notes.push(`목록 ${latest.length.toLocaleString()}줄 중 ${excluded.toLocaleString()}줄은 출력하지 않습니다 (표의 상태 참고).`)
       if (missingCode > 0) {
         notes.push(`출고코드가 없는 상품 ${missingCode.toLocaleString()}개 — 라벨의 출고코드·QR 이 비어 나옵니다. (상품관리에 없거나 출고코드가 비어 있는 상품)`)
@@ -314,6 +397,10 @@ export function useLabelPrint() {
     setScanInput,
     scanRef,
     submitScan,
+    submitScanFromElsewhere,
+    // 스캔 방식
+    scanMode,
+    setScanMode,
     // 목록
     rows,
     summary,
@@ -321,6 +408,8 @@ export function useLabelPrint() {
     retryRow,
     clearRows,
     notice,
+    // 라벨 정보 저장
+    saveLabelInfo,
     // 주문번호 변환
     isConverting,
     convertOrderNos,

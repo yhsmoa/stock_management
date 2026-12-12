@@ -4,6 +4,44 @@
      여기에는 라벨 출력에만 필요한 규칙만 둔다.
    ================================================================ */
 
+/* ── 스캔 방식 (모으기 / 순서대로) — 제목 옆 세그먼트 버튼 ────── */
+.lpr-mode {
+  display: inline-flex;
+  margin-left: 12px;
+  padding: 2px;
+  border: 1px solid #d9dce4;
+  border-radius: 9999px;
+  background: #f4f5f7;
+}
+.lpr-mode-btn {
+  padding: 4px 14px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: #4B5563;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.lpr-mode-btn:hover:not(:disabled):not(.is-active) {
+  color: #111827;
+}
+.lpr-mode-btn.is-active {
+  background: #4A8CF7;
+  color: #fff;
+}
+.lpr-mode-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* 표 머리 왼쪽 — 지금 방식의 인쇄 순서 한 줄 */
+.lpr-mode-hint {
+  margin-left: 8px;
+  color: #6B7280;
+  font-size: 12px;
+}
+
 /* ── 스캔 칸 (한 줄 전체) ────────────────────────────────────── */
 .lpr-input {
   flex-shrink: 0;
@@ -77,6 +115,74 @@
 .lpr-table td.lpr-col-qty {
   font-weight: 600;
   color: #111827;
+}
+/* 순번 (순서대로 방식) — 인쇄 순서 */
+.lpr-table td.lpr-col-seq {
+  color: #6B7280;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 빠진 라벨 정보 입력 줄 (그 바코드의 첫 줄 바로 아래) ───────── */
+.lpr-table tr.lpr-info-row td {
+  padding: 6px 10px 8px;
+  background: #FFFBEB;
+  text-align: left;
+}
+.lpr-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lpr-info-label {
+  color: #B45309;
+  font-weight: 500;
+}
+.lpr-info-input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #d9dce4;
+  border-radius: 6px;
+  background: #fff;
+  color: #111827;
+  font-size: 12px;
+  outline: none;
+}
+.lpr-info-input:focus {
+  border-color: #4A8CF7;
+  box-shadow: 0 0 0 2px rgba(74, 140, 247, 0.14);
+}
+.lpr-info-input-composition {
+  width: 280px;
+}
+.lpr-info-input-recommendedAge {
+  width: 150px;
+}
+.lpr-info-save {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid #4A8CF7;
+  border-radius: 6px;
+  background: #4A8CF7;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+.lpr-info-save:hover:not(:disabled) {
+  background: #3B7BE8;
+}
+.lpr-info-save:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.lpr-info-msg {
+  white-space: normal;
+}
+.lpr-info-msg.is-ok {
+  color: #15803D;
+}
+.lpr-info-msg.is-err {
+  color: #B91C1C;
 }
 
 /* ── 상태 (글자색만 — 칩 · 배경 없음) ─────────────────────────── */
