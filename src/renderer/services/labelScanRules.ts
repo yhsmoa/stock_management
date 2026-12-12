@@ -50,6 +50,7 @@ export type LabelScanStatus =
   | { kind: 'orderMissing' }                         // 변환: 그 주문번호가 없음
   | { kind: 'orderNoBarcode' }                       // 변환: 주문은 있는데 바코드가 비어 있음
   | { kind: 'orderAmbiguous'; barcodes: string[] }   // 변환: 한 주문번호에 바코드가 여러 개 (세트 구성품)
+  | { kind: 'orderOptionMissing'; optionId: string } // 변환: 주문에 옵션 ID 만 있는데 이 계정 상품에 그 옵션 ID 가 없음
   | { kind: 'optionNoBarcode'; optionName: string }  // 옵션 ID: 옵션은 있지만 바코드도, 같은 상품의 같은 옵션도 없음
   | { kind: 'optionAmbiguous'; optionName: string; barcodes: string[] } // 옵션 ID: 같은 상품 · 같은 옵션명의 바코드가 여러 개
   | { kind: 'error'; message: string }               // 조회 실패 — 다시 시도할 수 있다
@@ -117,6 +118,7 @@ const CONVERTIBLE_KINDS: ReadonlySet<LabelScanStatus['kind']> = new Set([
   'orderMissing',
   'orderNoBarcode',
   'orderAmbiguous',
+  'orderOptionMissing',
 ])
 
 // ══════════════════════════════════════════════════════════════════

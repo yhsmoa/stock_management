@@ -111,6 +111,12 @@ function statusView(row: LabelScanRow): StatusView {
       return { tone: 'error', text: '주문번호 없음', title: '주문 데이터에 이 주문번호가 없습니다' }
     case 'orderNoBarcode':
       return { tone: 'error', text: '주문에 바코드 없음', title: '주문은 있지만 바코드가 비어 있습니다' }
+    case 'orderOptionMissing':
+      return {
+        tone: 'error',
+        text: '옵션 ID 상품 없음',
+        title: `주문에 바코드 대신 옵션 ID ${status.optionId} 만 있는데, 이 계정 상품관리 · 사입관리에 그 옵션 ID 가 없습니다`,
+      }
     case 'orderAmbiguous':
       return {
         tone: 'error',
