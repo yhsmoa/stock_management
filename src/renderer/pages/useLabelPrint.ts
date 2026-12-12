@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // useLabelPrint — 상품라벨(/label-print — 라벨 출력 › 상품라벨) 화면 상태 · 동작
 //   - 스캔(입력 + Enter): 목록 맨 위에 줄을 넣고 이 계정 상품에서 바코드로 찾는다
+//       · 바코드로 못 찾은 옵션 ID(숫자 10~11자리)는 그 옵션 · 같은 상품의 같은 옵션명 옵션의 바코드로 찾는다
 //       · 모으기(기본): 같은 값을 또 스캔하면 수량 +1 (조회 실패였던 줄은 다시 찾는다)
 //       · 순서대로: 스캔할 때마다 새 줄 — 인쇄 순서 = 스캔 순서. 방식은 이 브라우저에 기억한다
 //   - [주문번호 변환]: 바코드를 못 찾은 줄(주문번호로 보이는 값)을 주문 DB 에서 바코드로 바꾼 뒤 상품을 찾는다
@@ -23,11 +24,13 @@ import {
   labelItemBlockReason,
   splitPrintableLabelItems,
 } from '../services/labelService'
-import { buildScanLabelItems, fetchOrderBarcodes } from '../services/labelScanService'
+import { buildScanLabelItems, fetchOrderBarcodes, lookupOptionIdScan } from '../services/labelScanService'
+import { isOptionIdLike } from '../services/labelOptionIdRules'
 import { saveMissingLabelInfo } from '../services/productLabelInfoService'
 import {
   DEFAULT_LABEL_SCAN_MODE,
   addScanRowInMode,
+  applyOptionIdLookup,
   applyProductLookup,
   applySavedLabelInfo,
   collectScanRows,
@@ -110,6 +113,8 @@ export function useLabelPrint() {
 
   /**
    * 그 줄의 바코드(모르면 스캔 값)로 상품을 찾아 반영한다.
+   * 바코드로 못 찾았고 스캔 값 그대로가 옵션 ID 처럼 생겼으면 옵션 ID 로 바코드를 정해 찾는다
+   * (못 찾으면 예전처럼 [주문번호 변환] 대상). 변환한 바코드로 찾는 줄(code ≠ 스캔 값)은 옵션 ID 로 보지 않는다.
    * 같은 스캔 값으로 조회를 기다리던 줄(순서대로 방식)에도 같은 결과를 넣는다 — patchLookupResult
    */
   const lookupRow = useCallback(async (rowId: number, code: string) => {
@@ -121,7 +126,15 @@ export function useLabelPrint() {
     }
     try {
       const items = await buildScanLabelItems(account.id, [code])
-      updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => applyProductLookup(r, code, items.get(code))))
+      const item = items.get(code)
+      if (!item && code === scan && isOptionIdLike(code)) {
+        const byOptionId = await lookupOptionIdScan(account.id, code)
+        if (byOptionId) {
+          updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => applyOptionIdLookup(r, byOptionId.match, byOptionId.item)))
+          return
+        }
+      }
+      updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => applyProductLookup(r, code, item)))
     } catch (e) {
       console.error('[useLabelPrint] 상품 조회 실패:', e)
       updateRows((prev) => patchLookupResult(prev, rowId, scan, (r) => ({ ...r, item: null, status: { kind: 'error', message: errorText(e) } })))

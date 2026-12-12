@@ -84,8 +84,8 @@ interface Vote {
 // 작은 도우미
 // ══════════════════════════════════════════════════════════════════
 
-/** 빈 값 · 'null' 글자는 없음 */
-function idOf(v: string | null | undefined): string | null {
+/** 빈 값 · 'null' 글자는 없음 (상품라벨 옵션 ID 스캔 — labelOptionIdRules 도 같이 쓴다) */
+export function idOf(v: string | null | undefined): string | null {
   const s = (v ?? '').trim()
   return s && s !== 'null' && s !== 'undefined' ? s : null
 }
@@ -94,8 +94,9 @@ function idOf(v: string | null | undefined): string | null {
  * 노출상품 ID 로 묶어도 되는 값인지 — 숫자 ID 만.
  * si_coupang_items.product_id 는 예전 엑셀 업로드에서 칸이 밀린 행이 있다(CLAUDE.md 사입관리 절) —
  * 상품명 같은 글자가 들어 있으면 서로 다른 상품이 한 묶음이 되므로 쓰지 않는다.
+ * (상품라벨 옵션 ID 스캔의 '같은 상품' 판정 — labelOptionIdRules 도 같이 쓴다)
  */
-function productIdOf(v: string | null | undefined): string | null {
+export function productIdOf(v: string | null | undefined): string | null {
   const s = idOf(v)
   return s && /^\d+$/.test(s) ? s : null
 }
