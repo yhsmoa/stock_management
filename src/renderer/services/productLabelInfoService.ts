@@ -14,10 +14,11 @@ import { isRealComposition } from './coupangNotices'
 // ── 상수 ──────────────────────────────────────────────────────────
 const PAGE_ROWS = 1000
 /** 고시정보는 첫 항목의 분류만 읽는다 (JSON 전체를 받지 않는다) */
-const LABEL_ROW_COLUMNS = 'option_id, option_name, barcode, composition, notice_category:notices->0->>category'
+const LABEL_ROW_COLUMNS = 'option_id, item_name, option_name, barcode, composition, notice_category:notices->0->>category'
 
 interface CoupangLabelInfoRow {
   option_id: string
+  item_name: string | null
   option_name: string | null
   barcode: string | null
   composition: string | null
@@ -31,6 +32,8 @@ export interface ProductLabelRow {
   optionNames: string[]
   /** 쿠팡 고시정보 분류 (받은 적 없으면 null) */
   noticeCategory: string | null
+  /** 상품명 — 어린이제품 분류인 성인 상품을 가린다 (labelInfoRules.isKidsProduct) */
+  itemName: string | null
   /** 쿠팡 고시정보 혼용률 */
   coupangComposition: string | null
   /** si_item_info 행 id (없으면 null — 저장하면 새로 만든다) */
@@ -81,6 +84,7 @@ export async function fetchProductLabelRows(userId: string, itemId: string): Pro
     if (row) {
       if (o.option_name && !row.optionNames.includes(o.option_name)) row.optionNames.push(o.option_name)
       if (!row.noticeCategory && o.notice_category) row.noticeCategory = o.notice_category
+      if (!row.itemName && o.item_name) row.itemName = o.item_name
       if (!row.coupangComposition && o.composition) row.coupangComposition = o.composition
       continue
     }
@@ -88,6 +92,7 @@ export async function fetchProductLabelRows(userId: string, itemId: string): Pro
       barcode,
       optionNames: o.option_name ? [o.option_name] : [],
       noticeCategory: o.notice_category,
+      itemName: o.item_name,
       coupangComposition: o.composition,
       infoId: null,
       manualComposition: '',

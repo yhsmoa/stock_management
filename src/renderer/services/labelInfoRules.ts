@@ -3,6 +3,11 @@
 
    ── 키즈 판정 ──
      쿠팡 고시정보 분류가 '어린이제품' 이거나, 권장연령이 입력된 상품.
+     · 예외 (2026-12-12): 분류가 어린이제품이어도 상품명이 '여성' · '남성' 으로 시작하면 성인이다(isKidsProduct).
+       쿠팡 등록 오류 — 실측 hilili 여성 로퍼 · 털부츠 6상품(230~250mm) · immong 여성 티셔츠 · 원피스 6상품이
+       어린이제품으로 등록돼 있었고, 이 조건에 걸리는 행은 전부 성인 상품이었다(sulon 0행).
+       맨 앞 '[…]' 꼬리표는 건너뛴다. '여아' · '남아' · '남녀공용' 은 해당하지 않는다.
+       권장연령을 직접 넣은 옵션은 여전히 키즈다.
      · '어린이제품' 은 쿠팡에 어린이제품으로 등록해야 붙는 분류다 (이 분류에만 사용연령 · KC 인증정보 항목이 있다).
        sulon 29,688행 대조(2026-11-26): 이 분류인데 상품명이 여성·남성인 행 0, 한 상품 안에서 분류가 섞인 경우 0.
      · 상품명(아동·여아…)으로는 가르지 않는다 — "공용"·"가족" 처럼 시작하는 키즈 상품, "부츠컷" 처럼 낱말로 품목을
@@ -25,6 +30,9 @@ import type { LabelAudience } from '../utils/label/labelTypes'
 /** 쿠팡 고시정보 분류 — 어린이제품 */
 export const KIDS_NOTICE_CATEGORY = '어린이제품'
 
+/** 성인 상품명 — 맨 앞(앞의 '[…]' 꼬리표 다음)이 여성 · 남성 */
+const ADULT_ITEM_NAME = /^\s*(?:\[[^\]]*\]\s*)?(?:여성|남성)/
+
 /** 사이즈(큰 쪽 숫자) → 권장연령 */
 export const AGE_BY_SIZE: Readonly<Record<number, string>> = {
   120: '5-7세',
@@ -43,6 +51,19 @@ const SIZE_TOKEN = /^(\d{2,3})(?:[~-](\d{2,3}))?(cm|mm)?$/i
 
 export function isKidsCategory(noticeCategory: string | null | undefined): boolean {
   return (noticeCategory ?? '').trim() === KIDS_NOTICE_CATEGORY
+}
+
+/** 상품명이 성인 상품명인지 (여성 · 남성으로 시작) */
+export function isAdultItemName(itemName: string | null | undefined): boolean {
+  return ADULT_ITEM_NAME.test(itemName ?? '')
+}
+
+/**
+ * 분류로 본 키즈 상품인지 — 어린이제품 분류이고 성인 상품명이 아닐 때.
+ * 키즈 판정은 모두 이 함수를 쓴다 (분류만 보는 isKidsCategory 를 직접 쓰지 않는다)
+ */
+export function isKidsProduct(noticeCategory: string | null | undefined, itemName: string | null | undefined): boolean {
+  return isKidsCategory(noticeCategory) && !isAdultItemName(itemName)
 }
 
 /** 옵션명 → 권장연령. 숫자 사이즈가 없거나 둘 이상이거나, mm 단위거나, 표에 없으면 null */
@@ -81,6 +102,8 @@ export function labelBlockReason(audience: LabelAudience, composition: string, r
 export interface LabelInfoSource {
   /** 쿠팡 고시정보 분류 (si_coupang_items.notices 첫 항목의 category) */
   noticeCategory?: string | null
+  /** 상품명 (si_coupang_items.item_name) — 어린이제품 분류인 성인 상품을 가린다 (isKidsProduct) */
+  itemName?: string | null
   /** 쿠팡 고시정보 혼용률 (si_coupang_items.composition) */
   coupangComposition?: string | null
   /** 직접 입력 혼용률 (si_item_info.composition) */
@@ -109,7 +132,7 @@ export function resolveLabelInfo(src: LabelInfoSource): ResolvedLabelInfo {
     : isRealComposition(src.coupangComposition)
       ? src.coupangComposition!.trim()
       : ''
-  const audience: LabelAudience = isKidsCategory(src.noticeCategory) || recommendedAge ? 'kids' : 'adult'
+  const audience: LabelAudience = isKidsProduct(src.noticeCategory, src.itemName) || recommendedAge ? 'kids' : 'adult'
   return {
     audience,
     composition,

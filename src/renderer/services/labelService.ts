@@ -12,7 +12,7 @@ import type { AuthUser } from '../types/auth'
 import { itemAudience, type LabelPrintItem } from './labelPrintService'
 import { fetchItemInfosByBarcodes } from './itemInfoService'
 import { isRealComposition } from './coupangNotices'
-import { isKidsCategory, labelBlockReason } from './labelInfoRules'
+import { isKidsProduct, labelBlockReason } from './labelInfoRules'
 
 // ══════════════════════════════════════════════════════════════════
 // 타입 정의
@@ -92,8 +92,8 @@ export function toLabelPrintItems(items: LabelSourceItem[]): { items: LabelPrint
     }
     out.push({
       qty: 1,
-      // 어린이제품이면 키즈로 고정. 그 밖에는 정하지 않는다 → 권장연령이 들어오면 키즈, 없으면 성인 (itemAudience)
-      ...(isKidsCategory(it.notice_category) ? { audience: 'kids' as const } : {}),
+      // 어린이제품(성인 상품명 제외 — isKidsProduct)이면 키즈로 고정. 그 밖에는 정하지 않는다 → 권장연령이 들어오면 키즈, 없으면 성인 (itemAudience)
+      ...(isKidsProduct(it.notice_category, it.item_name) ? { audience: 'kids' as const } : {}),
       data: {
         barcode,
         item_name: it.item_name ?? '',
