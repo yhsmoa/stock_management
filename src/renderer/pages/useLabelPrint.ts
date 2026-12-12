@@ -6,6 +6,7 @@
 //       · 순서대로: 스캔할 때마다 새 줄 — 인쇄 순서 = 스캔 순서. 방식은 이 브라우저에 기억한다
 //   - [주문번호 변환]: 바코드를 못 찾은 줄(주문번호로 보이는 값)을 주문 DB 에서 바코드로 바꾼 뒤 상품을 찾는다
 //   - 빠진 라벨 정보(혼용률 · 키즈 권장연령) 저장: 줄에서 받아 si_item_info 에 빈칸만 쓰고 같은 바코드의 줄에 싣는다
+//   - [엑셀 저장] · [엑셀 불러오기]: 목록을 엑셀로 내려받고 다시 올린다 — 올리면 상품 · 라벨 정보는 다시 찾는다
 //   - [라벨출력]: 인쇄 직전에 라벨 정보를 새로 읽고, 출력 조건에 걸린 줄을 빼고 모달을 연다
 //   목록은 화면 상태다 (라벨 정보 저장 말고는 DB 에 쓰지 않는다).
 //   규칙은 services/labelScanRules.ts (순수 함수), 조회는 services/labelScanService.ts.
@@ -29,12 +30,20 @@ import { isOptionIdLike } from '../services/labelOptionIdRules'
 import { saveMissingLabelInfo } from '../services/productLabelInfoService'
 import { fillSiblingCompositions } from '../services/compositionFillService'
 import {
+  buildScanListAoA,
+  downloadScanList,
+  readScanListFile,
+  scanListFileName,
+  type ScanExportExtras,
+} from '../services/labelScanExcel'
+import {
   DEFAULT_LABEL_SCAN_MODE,
   addScanRowInMode,
   applyOptionIdLookup,
   applyProductLookup,
   applySavedLabelInfo,
   collectScanRows,
+  importScanEntries,
   isConvertible,
   isLabelScanMode,
   mergeLabelItemsByBarcode,
@@ -48,6 +57,7 @@ import {
   type LabelScanMode,
   type LabelScanRow,
   type SavedLabelInfo,
+  type ScanImportLookup,
 } from '../services/labelScanRules'
 
 // ── 타입 ──────────────────────────────────────────────────────────
@@ -70,6 +80,10 @@ interface PrintModalState {
 }
 
 const CLOSED_MODAL: PrintModalState = { open: false, items: [], notice: null }
+/** 엑셀 불러오기 — 옵션 ID 조회를 한꺼번에 몇 개씩 보낼지 (줄마다 2~4번 조회한다) */
+const OPTION_LOOKUP_CONCURRENCY = 4
+/** 불러오기 오류 안내에 보여 줄 최대 줄 수 */
+const IMPORT_ERROR_PREVIEW = 3
 const LOGIN_REQUIRED = '로그인 정보가 없습니다. 다시 로그인해주세요.'
 
 const errorText = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e))
@@ -98,6 +112,7 @@ export function useLabelPrint() {
   const [notice, setNotice] = useState<LabelPrintNotice | null>(null)
   const [isConverting, setIsConverting] = useState(false)
   const [isPreparing, setIsPreparing] = useState(false)
+  const [isImporting, setIsImporting] = useState(false)
   const busyRef = useRef(false)          // 변환 · 인쇄 준비의 재진입 방지
   const [modal, setModal] = useState<PrintModalState>(CLOSED_MODAL)
   const scanRef = useRef<HTMLInputElement>(null)
@@ -254,6 +269,109 @@ export function useLabelPrint() {
       return { ok: false, message: `저장하지 못했습니다: ${errorText(e)}` }
     }
   }, [updateRows])
+
+  // ═══════════════════════════════════════════════════════════════
+  // 엑셀 저장 · 불러오기 (화면을 다시 열어도 다시 스캔하지 않게 — 규칙 services/labelScanExcel.ts)
+  // ═══════════════════════════════════════════════════════════════
+
+  /** [엑셀 저장] — 표 순서 그대로. 참고 칸(상품명 · 상태 등)의 글자는 화면이 정한다(extrasOf) */
+  const exportList = useCallback((extrasOf: (row: LabelScanRow) => ScanExportExtras) => {
+    const current = rowsRef.current
+    if (current.length === 0) return
+    try {
+      downloadScanList(buildScanListAoA(current, scanModeRef.current, extrasOf), scanListFileName())
+      setNotice({ tone: 'success', text: `목록 ${current.length.toLocaleString()}줄을 엑셀로 저장했습니다` })
+    } catch (e) {
+      console.error('[useLabelPrint] 엑셀 저장 실패:', e)
+      setNotice({ tone: 'error', text: `엑셀로 저장하지 못했습니다: ${errorText(e)}` })
+    }
+  }, [])
+
+  /**
+   * 불러온 줄 찾기 — 스캔과 같은 길이지만 한꺼번에:
+   * ① 바코드(또는 스캔 값)로 한 번에 → ② 못 찾은 옵션 ID 는 몇 개씩 lookupOptionIdScan → ③ 나머지는 '상품 없음' / '주문번호 변환 필요'.
+   * 결과는 줄 번호 + 같은 스캔 값으로 '찾는 중' 인 줄에 (patchLookupResult). 조회가 실패한 줄은 [다시] 로 다시 찾는다.
+   */
+  const lookupImported = useCallback(async (lookups: readonly ScanImportLookup[]) => {
+    if (lookups.length === 0) return
+    const fail = (targets: readonly ScanImportLookup[], message: string) =>
+      updateRows((prev) => targets.reduce(
+        (rows, t) => patchLookupResult(rows, t.rowId, t.scan, (r) => ({ ...r, item: null, status: { kind: 'error', message } })),
+        prev,
+      ))
+    const account = getCurrentLabelAccount()
+    if (!account) { fail(lookups, LOGIN_REQUIRED); return }
+
+    // ── ① 바코드로 한 번에 ──
+    let items: Map<string, LabelPrintItem>
+    try {
+      items = await buildScanLabelItems(account.id, lookups.map((t) => t.code))
+    } catch (e) {
+      console.error('[useLabelPrint] 불러온 줄 조회 실패:', e)
+      fail(lookups, errorText(e))
+      return
+    }
+    // 바코드로 못 찾은 옵션 ID(스캔 값 그대로인 줄만 — 스캔과 같은 조건)는 ②로 넘긴다
+    const isOptionTarget = (t: ScanImportLookup) => !items.has(t.code) && t.code === t.scan && isOptionIdLike(t.code)
+    const byOptionId = lookups.filter(isOptionTarget)
+    const settled = lookups.filter((t) => !isOptionTarget(t))
+    updateRows((prev) => settled.reduce(
+      (rows, t) => patchLookupResult(rows, t.rowId, t.scan, (r) => applyProductLookup(r, t.code, items.get(t.code))),
+      prev,
+    ))
+
+    // ── ② 옵션 ID 는 몇 개씩 (하나가 실패해도 나머지는 반영) ──
+    for (let i = 0; i < byOptionId.length; i += OPTION_LOOKUP_CONCURRENCY) {
+      await Promise.all(byOptionId.slice(i, i + OPTION_LOOKUP_CONCURRENCY).map(async (t) => {
+        try {
+          const res = await lookupOptionIdScan(account.id, t.code)
+          updateRows((prev) => patchLookupResult(prev, t.rowId, t.scan, (r) =>
+            res ? applyOptionIdLookup(r, res.match, res.item) : applyProductLookup(r, t.code, undefined)))
+        } catch (e) {
+          console.error('[useLabelPrint] 불러온 옵션 ID 조회 실패:', t.code, e)
+          fail([t], errorText(e))
+        }
+      }))
+    }
+  }, [updateRows])
+
+  /** [엑셀 불러오기] — 지금 목록 아래에 넣고(모으기는 같은 값 수량 합침) 상품을 다시 찾는다 */
+  const importList = useCallback(async (file: File) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setIsImporting(true)
+    try {
+      const parsed = await readScanListFile(file)
+      if (!parsed.ok) {
+        const more = parsed.errors.length > IMPORT_ERROR_PREVIEW ? ` 외 ${parsed.errors.length - IMPORT_ERROR_PREVIEW}건` : ''
+        setNotice({ tone: 'error', text: `엑셀을 불러오지 못했습니다 (바뀐 것 없음): ${parsed.errors.slice(0, IMPORT_ERROR_PREVIEW).join(' / ')}${more}` })
+        return
+      }
+      const current = rowsRef.current
+      if (current.length > 0 && !window.confirm(
+        `지금 목록 ${current.length.toLocaleString()}줄 아래에 엑셀 ${parsed.entries.length.toLocaleString()}행을 넣습니다.` +
+        (scanModeRef.current === 'collect' ? ' (모으기 — 같은 값은 수량을 더합니다)' : ''),
+      )) return
+
+      const result = importScanEntries(current, parsed.entries, nextIdRef.current, scanModeRef.current)
+      nextIdRef.current = result.nextId
+      updateRows(() => result.rows)
+      const parts = [`엑셀 ${parsed.entries.length.toLocaleString()}행 — 새 줄 ${result.added.toLocaleString()}`]
+      if (result.merged > 0) parts.push(`있던 줄에 수량 더함 ${result.merged.toLocaleString()}`)
+      if (parsed.skippedBlank > 0) parts.push(`빈 행 ${parsed.skippedBlank.toLocaleString()}개 건너뜀`)
+      setNotice({ tone: 'success', text: `${parts.join(' · ')}. 상품을 다시 찾고 있습니다…` })
+
+      await lookupImported(result.lookups)
+      setNotice({ tone: 'success', text: `${parts.join(' · ')}. 표의 상태를 확인하세요 (주문번호로 찍은 줄은 [주문번호 변환]).` })
+    } catch (e) {
+      console.error('[useLabelPrint] 엑셀 불러오기 실패:', e)
+      setNotice({ tone: 'error', text: `엑셀을 불러오지 못했습니다: ${errorText(e)}` })
+    } finally {
+      busyRef.current = false
+      setIsImporting(false)
+      scanRef.current?.focus()
+    }
+  }, [updateRows, lookupImported])
 
   // ═══════════════════════════════════════════════════════════════
   // [주문번호 변환]
@@ -476,6 +594,10 @@ export function useLabelPrint() {
     notice,
     // 라벨 정보 저장
     saveLabelInfo,
+    // 엑셀 저장 · 불러오기
+    exportList,
+    importList,
+    isImporting,
     // 주문번호 변환
     isConverting,
     convertOrderNos,

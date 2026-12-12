@@ -281,6 +281,102 @@ export function addScanRowInMode(
 }
 
 // ══════════════════════════════════════════════════════════════════
+// 엑셀 불러오기 — 불러온 행을 목록에 넣는다 (labelScanExcel.ts 가 읽은 행)
+//   · 넣는 자리 = 지금 목록의 아래 (불러온 목록은 지금 스캔보다 먼저 한 일 — 순서대로 방식이면 먼저 찍힌다),
+//     엑셀 행 순서 그대로 (엑셀 위 → 아래 = 표 위 → 아래)
+//   · 모으기: 같은 스캔 값은 한 줄 — 목록에 있으면 그 줄 수량에 더하고(자리는 그대로), 파일 안의 같은 값은 합친다
+//   · 순서대로: 엑셀 한 행 = 한 줄(수량은 엑셀 값)
+//   · 바코드를 아는 행은 바코드로 찾는다(주문번호 · 옵션 ID 로 찍었던 줄도 다시 변환하지 않게).
+//     조회는 스캔 값마다 한 번 — 같은 값으로 '찾는 중' 인 줄은 같은 결과를 받는다(patchLookupResult)
+// ══════════════════════════════════════════════════════════════════
+
+/** 불러올 한 행 (labelScanExcel.ScanImportEntry 와 같은 모양 — 규칙 파일이 엑셀 모듈을 모르게 따로 둔다) */
+export interface ScanImportInput {
+  scan: string
+  /** 이미 아는 바코드 ('' = 모름) */
+  barcode: string
+  qty: number
+}
+
+/** 불러오기로 새로 찾을 줄 — code = 찾을 값(바코드를 알면 바코드, 아니면 스캔 값) */
+export interface ScanImportLookup {
+  rowId: number
+  scan: string
+  code: string
+}
+
+export interface ScanImportResult {
+  rows: LabelScanRow[]
+  lookups: ScanImportLookup[]
+  /** 새로 만든 줄 수 · 기존 줄에 수량만 더한 줄 수 */
+  added: number
+  merged: number
+  /** 다음 줄 번호 */
+  nextId: number
+}
+
+/** 불러온 행 → '찾는 중' 인 새 줄 (바코드를 알면 그 바코드) */
+const importedRow = (entry: ScanImportInput, id: number): LabelScanRow => {
+  const row = newLoadingRow(entry.scan, id)
+  return { ...row, barcode: entry.barcode || row.barcode, qty: entry.qty }
+}
+
+export function importScanEntries(
+  rows: readonly LabelScanRow[],
+  entries: readonly ScanImportInput[],
+  startId: number,
+  mode: LabelScanMode,
+): ScanImportResult {
+  let nextId = startId
+  const added: LabelScanRow[] = []
+  const lookups: ScanImportLookup[] = []
+  const lookedUp = new Set<string>()
+  const pushLookup = (row: LabelScanRow) => {
+    if (lookedUp.has(row.scan)) return
+    lookedUp.add(row.scan)
+    lookups.push({ rowId: row.id, scan: row.scan, code: row.barcode || row.scan })
+  }
+
+  // ── 순서대로: 엑셀 한 행 = 한 줄 ──
+  if (mode === 'sequence') {
+    for (const entry of entries) {
+      const row = importedRow(entry, nextId++)
+      added.push(row)
+      pushLookup(row)
+    }
+    return { rows: [...rows, ...added], lookups, added: added.length, merged: 0, nextId }
+  }
+
+  // ── 모으기: 파일 안의 같은 값을 먼저 합친다 (자리 = 처음 나온 행, 바코드 = 처음 나온 바코드) ──
+  const byScan = new Map<string, ScanImportInput>()
+  for (const entry of entries) {
+    const prev = byScan.get(entry.scan)
+    if (prev) byScan.set(entry.scan, { ...prev, barcode: prev.barcode || entry.barcode, qty: prev.qty + entry.qty })
+    else byScan.set(entry.scan, { ...entry })
+  }
+
+  // ── 목록에 있는 값은 수량만 더한다 (조회 실패였던 줄은 다시 찾는다) ──
+  let merged = 0
+  const existing = new Map(rows.map((r) => [r.scan, r]))
+  const next = rows.map((row) => {
+    const entry = byScan.get(row.scan)
+    if (!entry) return row
+    merged += 1
+    if (row.status.kind !== 'error') return { ...row, qty: row.qty + entry.qty }
+    const retry: LabelScanRow = { ...row, qty: row.qty + entry.qty, status: { kind: 'loading' } }
+    pushLookup(retry)
+    return retry
+  })
+  for (const entry of byScan.values()) {
+    if (existing.has(entry.scan)) continue
+    const row = importedRow(entry, nextId++)
+    added.push(row)
+    pushLookup(row)
+  }
+  return { rows: [...next, ...added], lookups, added: added.length, merged, nextId }
+}
+
+// ══════════════════════════════════════════════════════════════════
 // 방식 전환: 순서대로 → 모으기 — 같은 스캔 값의 줄을 한 줄로
 //   · 자리 = 그 값의 맨 위(가장 최근) 줄 자리, 수량 = 합
 //   · 남길 줄(id · 바코드 · 상태 · 인쇄 항목) = 상품을 찾은 줄 > 결과가 정해진 줄 > 조회 중 > 조회 실패,
