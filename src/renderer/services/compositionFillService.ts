@@ -13,7 +13,9 @@ import { fetchItemInfosByBarcodes } from './itemInfoService'
 import { fetchAllItemIds } from './recommendedAgeService'
 import { isRealComposition } from './coupangNotices'
 import {
+  idOf,
   planCompositionFill,
+  productIdOf,
   type CompositionFill,
   type CompositionFillPlan,
   type FillOptionRow,
@@ -264,4 +266,73 @@ export async function saveCompositionFills(
   }
 
   return result
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 같은 상품의 다른 옵션에도 — 상품라벨(/label-print) 에서 혼용률 하나를 저장했을 때 (2026-12-12)
+//   · 같은 상품 = 등록상품 ID 가 같거나 노출상품 ID(숫자만 — 칸 밀린 행, productIdOf)가 같은 옵션
+//     (같은 상품은 같은 혼용률 — [혼용률 채우기(주문내역)] 의 묶음과 같은 판단)
+//   · 대상 = 그 옵션들의 바코드 중 혼용률이 없는 것 (쿠팡 값도 직접 입력값도 실제 값이 아님)
+//   · 저장은 saveCompositionFills — 저장 순간에도 빈칸일 때만, 행이 없으면 새 행
+//   · 돌려주는 값 = 저장 뒤 직접 입력 혼용률이 value 와 같은 바코드 (화면 줄에 싣는 데 쓴다)
+// ══════════════════════════════════════════════════════════════════
+
+/** 바코드 1개 → 같은 상품의 바코드 있는 옵션 행 (자기 바코드 포함) */
+async function fetchSiblingOptions(userId: string, barcode: string): Promise<{ barcode: string; composition: string | null }[]> {
+  const { data: own, error } = await supabase
+    .from('si_coupang_items')
+    .select('item_id, product_id')
+    .eq('user_id', userId)
+    .eq('barcode', barcode)
+  if (error) throw error
+
+  const itemIds = Array.from(new Set((own ?? []).flatMap((r) => idOf(r.item_id) ?? [])))
+  const productIds = Array.from(new Set((own ?? []).flatMap((r) => productIdOf(r.product_id) ?? [])))
+
+  const out: { barcode: string; composition: string | null }[] = []
+  const readBy = async (column: 'item_id' | 'product_id', ids: string[]) => {
+    for (const part of chunk(ids, IN_CHUNK)) {
+      for (let from = 0; ; from += PAGE_ROWS) {
+        const { data, error: e } = await supabase
+          .from('si_coupang_items')
+          .select('option_id, barcode, composition')
+          .eq('user_id', userId)
+          .in(column, part)
+          .not('barcode', 'is', null)
+          .order('option_id')
+          .range(from, from + PAGE_ROWS - 1)
+        if (e) throw e
+        for (const r of data ?? []) {
+          const code = (r.barcode ?? '').trim()
+          if (code) out.push({ barcode: code, composition: r.composition })
+        }
+        if (!data || data.length < PAGE_ROWS) break
+      }
+    }
+  }
+  if (itemIds.length > 0) await readBy('item_id', itemIds)
+  if (productIds.length > 0) await readBy('product_id', productIds)
+  return out
+}
+
+export async function fillSiblingCompositions(userId: string, barcode: string, value: string): Promise<string[]> {
+  const code = barcode.trim()
+  const composition = value.trim()
+  if (!userId || !code || !isRealComposition(composition)) return []
+
+  // ── ① 같은 상품의 바코드 — 쿠팡 값이 실제 값인 바코드는 이미 찍히므로 뺀다 ──
+  const options = await fetchSiblingOptions(userId, code)
+  const hasCoupang = new Set(options.filter((o) => isRealComposition(o.composition)).map((o) => o.barcode))
+  const targets = Array.from(new Set(options.map((o) => o.barcode))).filter((b) => b !== code && !hasCoupang.has(b))
+  if (targets.length === 0) return []
+
+  // ── ② 빈칸만 저장 (직접 입력값이 있는 바코드는 saveCompositionFills 가 건너뛴다) ──
+  await saveCompositionFills(
+    userId,
+    targets.map((b) => ({ barcode: b, composition, source: 'group' as const, conflicted: false })),
+  )
+
+  // ── ③ 지금 그 값이 들어 있는 바코드만 돌려준다 ──
+  const after = await fetchItemInfosByBarcodes(userId, targets)
+  return targets.filter((b) => (after.get(b)?.composition ?? '').trim() === composition)
 }

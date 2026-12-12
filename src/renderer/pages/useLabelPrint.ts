@@ -27,6 +27,7 @@ import {
 import { buildScanLabelItems, fetchOrderBarcodes, lookupOptionIdScan } from '../services/labelScanService'
 import { isOptionIdLike } from '../services/labelOptionIdRules'
 import { saveMissingLabelInfo } from '../services/productLabelInfoService'
+import { fillSiblingCompositions } from '../services/compositionFillService'
 import {
   DEFAULT_LABEL_SCAN_MODE,
   addScanRowInMode,
@@ -222,12 +223,27 @@ export function useLabelPrint() {
       const saved = await saveMissingLabelInfo(account.id, barcode, values)
       updateRows((prev) => applySavedLabelInfo(prev, barcode, saved))
       scanRef.current?.focus()
-      return {
-        ok: true,
-        message: saved.skipped.length > 0
-          ? `저장했습니다 — ${saved.skipped.join(' · ')} 은(는) 그사이 다른 화면에서 입력된 값을 씁니다`
-          : '저장했습니다',
+      const notes: string[] = []
+      if (saved.skipped.length > 0) notes.push(`${saved.skipped.join(' · ')} 은(는) 그사이 다른 화면에서 입력된 값을 씁니다`)
+
+      // ── 같은 상품의 다른 옵션에도 혼용률 (빈칸만 · 권장연령은 사이즈마다 달라 그 바코드에만) ──
+      //    실패해도 이 바코드의 저장은 끝났으므로 안내만 한다
+      if (values.composition && saved.composition) {
+        try {
+          const siblings = await fillSiblingCompositions(account.id, barcode, saved.composition)
+          if (siblings.length > 0) {
+            updateRows((prev) => siblings.reduce(
+              (rows, b) => applySavedLabelInfo(rows, b, { composition: saved.composition, recommendedAge: '' }),
+              prev,
+            ))
+            notes.push(`같은 상품 옵션 ${siblings.length}개에도 넣었습니다`)
+          }
+        } catch (e) {
+          console.error('[useLabelPrint] 같은 상품 옵션 혼용률 저장 실패:', e)
+          notes.push(`같은 상품의 다른 옵션에는 넣지 못했습니다: ${errorText(e)}`)
+        }
       }
+      return { ok: true, message: notes.length > 0 ? `저장했습니다 — ${notes.join(' · ')}` : '저장했습니다' }
     } catch (e) {
       console.error('[useLabelPrint] 라벨 정보 저장 실패:', e)
       return { ok: false, message: `저장하지 못했습니다: ${errorText(e)}` }
