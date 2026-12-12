@@ -6,6 +6,7 @@
 //   - 혼용률(· 키즈 권장연령)이 없는 바코드는 그 줄 아래에서 바로 입력 · 저장한다 (ScanLabelInfoInput)
 //   - 옵션 ID 로 스캔하면 그 옵션(바코드가 없으면 같은 상품 · 같은 옵션명 옵션)의 바코드로 찾고,
 //     어떻게 찾았는지 스캔 칸 아래에 보여 준다 (엉뚱한 옵션의 라벨을 찍지 않게)
+//   - [엑셀 저장] · [엑셀 불러오기]: 다시 열어도 다시 스캔하지 않게 목록을 엑셀로 (services/labelScanExcel.ts)
 //   - 바코드로 못 찾은 값(주문번호)은 표 오른쪽 위 [주문번호 변환] 으로 바코드를 불러온다
 //   - 화면 틀 · 표는 재고관리와 같은 purchase-* (PurchaseManagement.css),
 //     여기에만 필요한 규칙은 LabelPrint.css (.lpr-)
@@ -13,7 +14,7 @@
 //     인쇄는 상품관리 · 사입관리와 같은 LabelPrintModal
 // ═══════════════════════════════════════════════════════════════════
 
-import React from 'react'
+import React, { useRef } from 'react'
 import './PurchaseManagement.css'
 import './LabelPrint.css'
 import LabelPrintModal from '../components/label/LabelPrintModal'
@@ -24,6 +25,7 @@ import { missingLabelFields } from '../services/labelInfoRules'
 import { labelItemBlockReason } from '../services/labelService'
 import { LABEL_SCAN_MODES, sequenceNumberOf, type LabelScanRow } from '../services/labelScanRules'
 import { describeOptionIdVia } from '../services/labelOptionIdRules'
+import type { ScanExportExtras } from '../services/labelScanExcel'
 
 // ── 스캔 목록 열 ──────────────────────────────────────────────────
 //   width 를 비운 열(상품명)이 남는 폭을 가진다 (table-layout: fixed)
@@ -153,11 +155,34 @@ function ScanCell({ row }: { row: LabelScanRow }) {
   )
 }
 
+// ── 엑셀 저장의 참고 칸 — 표에 보이는 글자 그대로 ────────────────
+const columnOf = (key: ScanColumnKey): ScanColumn => SCAN_COLUMNS.find((c) => c.key === key) ?? { key, label: key }
+const exportExtrasOf = (row: LabelScanRow): ScanExportExtras => {
+  const text = (key: ScanColumnKey) => cellText(columnOf(key), row)
+  return {
+    itemName: text('item_name'),
+    optionName: text('option_name'),
+    itemCode: text('item_code'),
+    audience: text('audience'),
+    composition: text('composition'),
+    recommendedAge: text('recommended_age'),
+    status: statusView(row).text,
+  }
+}
+
 const LabelPrint: React.FC = () => {
   const s = useLabelPrint()
   const isSequence = s.scanMode === 'sequence'
   const columns = isSequence ? [SEQ_COLUMN, ...SCAN_COLUMNS] : SCAN_COLUMNS
-  const busy = s.isConverting || s.isPreparing
+  const busy = s.isConverting || s.isPreparing || s.isImporting
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  // 엑셀 불러오기 — 같은 파일을 다시 골라도 change 가 나도록 값을 비운다
+  const onImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (file) void s.importList(file)
+  }
 
   // 라벨 정보 입력 칸은 바코드마다 한 번 — 표에서 그 바코드의 첫(가장 위) 줄 아래
   const infoBarcodes = new Set<string>()
@@ -191,6 +216,24 @@ const LabelPrint: React.FC = () => {
           </div>
         </div>
         <div className="purchase-toolbar-right">
+          {/* ── 엑셀 저장 · 불러오기 (다시 열어도 다시 스캔하지 않게) ── */}
+          <button
+            className="purchase-btn"
+            onClick={() => s.exportList(exportExtrasOf)}
+            disabled={s.rows.length === 0 || busy}
+            title="지금 목록(스캔 값 · 바코드 · 수량 + 상품 정보)을 엑셀로 내려받습니다"
+          >
+            엑셀 저장
+          </button>
+          <button
+            className="purchase-btn"
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+            title="저장한 엑셀(또는 바코드 · 수량 열이 있는 엑셀)을 목록에 넣고 상품을 다시 찾습니다"
+          >
+            {s.isImporting ? '불러오는 중...' : '엑셀 불러오기'}
+          </button>
+          <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={onImportFile} />
           <button
             className="purchase-btn"
             onClick={s.clearRows}
@@ -247,7 +290,7 @@ const LabelPrint: React.FC = () => {
             <button
               className="purchase-btn"
               onClick={() => void s.convertOrderNos()}
-              disabled={s.isConverting || s.isPreparing || s.summary.convertible === 0}
+              disabled={busy || s.summary.convertible === 0}
               title="바코드를 찾지 못한 줄을 주문번호로 보고, 주문 데이터에서 바코드를 불러옵니다"
             >
               {s.isConverting
