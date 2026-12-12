@@ -58,6 +58,11 @@ export interface LabelPrintNotice {
 }
 
 /** 라벨출력 모달에 넘기는 값 */
+/** [주문번호 변환] 중 주문의 옵션 ID 조회 결과 (result null = 이 계정에 없는 옵션 ID) */
+type OptionIdConvertResult =
+  | { kind: 'done'; result: Awaited<ReturnType<typeof lookupOptionIdScan>> }
+  | { kind: 'error'; message: string }
+
 interface PrintModalState {
   open: boolean
   items: LabelPrintItem[]
@@ -292,6 +297,21 @@ export function useLabelPrint() {
         }
       }
 
+      // ── 2-1) 주문에 옵션 ID 만 있으면 → 옵션 ID 스캔과 같은 길로 바코드를 정한다 ──
+      //   (그 옵션의 바코드 → 없으면 같은 상품 · 같은 옵션명의 바코드 옵션). 옵션 ID 마다 따로 — 하나가 실패해도 나머지는 반영
+      const optionIds = Array.from(new Set(
+        Array.from(matches.values()).flatMap((m) => (m.kind === 'optionId' ? [m.optionId] : [])),
+      ))
+      const optionResults = new Map<string, OptionIdConvertResult>()
+      await Promise.all(optionIds.map(async (optionId) => {
+        try {
+          optionResults.set(optionId, { kind: 'done', result: await lookupOptionIdScan(account.id, optionId) })
+        } catch (e) {
+          console.error('[useLabelPrint] 주문의 옵션 ID 조회 실패:', optionId, e)
+          optionResults.set(optionId, { kind: 'error', message: errorText(e) })
+        }
+      }))
+
       // ── 3) 줄에 반영 (그사이 지워진 줄 · 이미 바뀐 줄은 건드리지 않는다) ──
       //   변환 중에 같은 값을 또 스캔한 줄(순서대로 방식)도 조회한 값이면 같이 바꾼다
       const targetKeys = new Set(targets.map((r) => orderKeyOf(r.scan)))
@@ -306,6 +326,23 @@ export function useLabelPrint() {
         if (match.kind === 'ambiguous') {
           needsCheck += 1
           return { ...row, status: { kind: 'orderAmbiguous', barcodes: match.barcodes } }
+        }
+        if (match.kind === 'optionId') {
+          const res = optionResults.get(match.optionId)
+          if (!res || res.kind === 'error') {
+            // 바코드를 모르는 채로 둔다 — 줄의 [다시] → '주문번호 변환 필요' → 다시 변환
+            needsCheck += 1
+            return { ...row, item: null, status: { kind: 'error', message: res?.message ?? '옵션 ID 조회 실패' } }
+          }
+          if (!res.result) {
+            // 이 계정 상품관리 · 사입관리에 없는 옵션 ID
+            needsCheck += 1
+            return { ...row, item: null, status: { kind: 'orderOptionMissing', optionId: match.optionId } }
+          }
+          const next = applyOptionIdLookup(row, res.result.match, res.result.item)
+          if (next.status.kind === 'ready') converted += 1
+          else needsCheck += 1
+          return next
         }
         converted += 1
         const withBarcode: LabelScanRow = { ...row, barcode: match.barcode }

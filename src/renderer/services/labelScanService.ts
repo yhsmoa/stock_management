@@ -31,7 +31,7 @@ import { compareIdText } from './stockImportService'
 import { toLabelPrintItems, applyLabelInfo, type LabelSourceItem } from './labelService'
 import type { LabelPrintItem } from './labelPrintService'
 import { idOf, productIdOf } from './compositionFillRules'
-import { resolveOptionIdMatch, type OptionIdMatch, type OptionIdRow } from './labelOptionIdRules'
+import { isOptionIdLike, resolveOptionIdMatch, type OptionIdMatch, type OptionIdRow } from './labelOptionIdRules'
 import {
   COUPANG_LABEL_COLUMNS,
   fetchCoupangLabelRows,
@@ -57,6 +57,9 @@ const OPTION_ID_COLUMNS = 'option_id, item_id, product_id, barcode, option_name'
 /** 주문번호 → 바코드 */
 export type OrderBarcodeMatch =
   | { kind: 'found'; barcode: string }
+  /** 주문 행에 바코드 대신 옵션 ID 만 있다 (바코드 칸에 옵션 ID 가 적혔거나, 바코드가 비고 vendor_option_id 만 있음)
+   *  → 호출하는 쪽이 옵션 ID 스캔과 같은 길(lookupOptionIdScan)로 바코드를 정한다 */
+  | { kind: 'optionId'; optionId: string }
   | { kind: 'noBarcode' }
   | { kind: 'ambiguous'; barcodes: string[] }
 
@@ -303,7 +306,12 @@ export async function lookupOptionIdScan(
 //     서로 다르면 정하지 않는다(ambiguous). 그때는 품목번호로 스캔하면 한 행으로 정해진다
 // ══════════════════════════════════════════════════════════════════
 
-type OrderItemBarcodeRow = { product_no: string | null; item_no: string | null; barcode: string | null }
+type OrderItemBarcodeRow = {
+  product_no: string | null
+  item_no: string | null
+  barcode: string | null
+  vendor_option_id: string | number | null
+}
 
 /** ft_order_items 에서 column 값이 keys 인 행 전부 (계정 격리, 100개씩 · 1000행 루프) */
 async function fetchOrderItemsBy(
@@ -316,7 +324,7 @@ async function fetchOrderItemsBy(
     const chunk = keys.slice(i, i + IN_CHUNK)
     for (let from = 0; ; from += PAGE_SIZE) {
       const { data, error } = await (orderSupabase.from('ft_order_items') as any)
-        .select('product_no, item_no, barcode')
+        .select('product_no, item_no, barcode, vendor_option_id')
         .eq('user_id', orderUserId)
         .in(column, chunk)
         .order('id', { ascending: true })
@@ -352,24 +360,33 @@ export async function fetchOrderBarcodes(
     fetchOrderItemsBy('item_no', unique, orderUserId),
   ])
 
-  // 키마다 나온 바코드 모음 (빈 바코드는 세지 않는다 — 행이 있었다는 것만 남긴다)
-  const barcodesByKey = new Map<string, Set<string>>()
-  const collect = (key: string | null, barcode: string | null) => {
+  // ── 키마다 나온 값 모음 ──
+  //   · 바코드 칸이 옵션 ID 처럼 생겼으면(숫자 10~11자리) 옵션 ID 로 본다 — 주문 DB 에 바코드 대신 옵션 ID 가 적힌 행이 있다
+  //   · 바코드가 비었으면 그 행의 vendor_option_id(옵션 ID)를 쓴다
+  //   · 아무 값도 없는 행은 행이 있었다는 것만 남긴다 (→ noBarcode)
+  const valuesByKey = new Map<string, { barcodes: Set<string>; optionIds: Set<string> }>()
+  const collect = (key: string | null, row: OrderItemBarcodeRow) => {
     if (!key) return
-    const set = barcodesByKey.get(key) ?? new Set<string>()
-    const value = (barcode ?? '').trim()
-    if (value) set.add(value)
-    barcodesByKey.set(key, set)
+    const entry = valuesByKey.get(key) ?? { barcodes: new Set<string>(), optionIds: new Set<string>() }
+    const barcode = (row.barcode ?? '').trim()
+    const vendorOptionId = String(row.vendor_option_id ?? '').trim()
+    if (barcode && isOptionIdLike(barcode)) entry.optionIds.add(barcode)
+    else if (barcode) entry.barcodes.add(barcode)
+    else if (isOptionIdLike(vendorOptionId)) entry.optionIds.add(vendorOptionId)
+    valuesByKey.set(key, entry)
   }
-  for (const row of byProductNo) collect(row.product_no, row.barcode)
-  for (const row of byItemNo) collect(row.item_no, row.barcode)
+  for (const row of byProductNo) collect(row.product_no, row)
+  for (const row of byItemNo) collect(row.item_no, row)
 
+  // ── 키마다 하나로 정한다 — 바코드와 옵션 ID 가 섞여 둘 이상이면 정하지 않는다(세트 구성품) ──
   for (const key of unique) {
-    const barcodes = barcodesByKey.get(key)
-    if (!barcodes) continue
-    if (barcodes.size === 0) result.set(key, { kind: 'noBarcode' })
-    else if (barcodes.size === 1) result.set(key, { kind: 'found', barcode: Array.from(barcodes)[0] })
-    else result.set(key, { kind: 'ambiguous', barcodes: Array.from(barcodes).sort() })
+    const entry = valuesByKey.get(key)
+    if (!entry) continue
+    const total = entry.barcodes.size + entry.optionIds.size
+    if (total === 0) result.set(key, { kind: 'noBarcode' })
+    else if (total > 1) result.set(key, { kind: 'ambiguous', barcodes: [...entry.barcodes, ...entry.optionIds].sort() })
+    else if (entry.barcodes.size === 1) result.set(key, { kind: 'found', barcode: Array.from(entry.barcodes)[0] })
+    else result.set(key, { kind: 'optionId', optionId: Array.from(entry.optionIds)[0] })
   }
   return result
 }
