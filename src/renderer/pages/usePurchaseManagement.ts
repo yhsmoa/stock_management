@@ -65,6 +65,13 @@ import {
   deletePurchaseSnapshot,
 } from '../services/purchaseSnapshotService'
 import { getCurrentLabelAccount } from '../services/labelService'
+import {
+  PURCHASE_NOTES,
+  matchesAnyNote,
+  noteTextOf,
+  type PurchaseNoteKind,
+} from '../services/purchaseNoteService'
+import { usePurchaseNotes } from '../components/purchase/usePurchaseNotes'
 import { useLocation } from 'react-router-dom'
 import {
   NOT_ITEM_WINNER,
@@ -100,6 +107,10 @@ export const INPUT_RESET_OPTIONS: { scope: InputResetScope; label: string }[] = 
 
 const EDITABLE_FIELDS: EditableField[] = ['input', 'in_qty', 'out_qty']
 
+// ── [기타] 필터 키 — 비고 종류별 (그 비고가 있는 행) ─────────────
+export type NoteFilterKey = `note:${PurchaseNoteKind}`
+export const noteFilterKeyOf = (kind: PurchaseNoteKind): NoteFilterKey => `note:${kind}`
+
 /** 범위 → 초기화할 칼럼 목록 */
 const fieldsOfResetScope = (scope: InputResetScope): EditableField[] =>
   scope === 'all' ? EDITABLE_FIELDS : [scope]
@@ -126,7 +137,7 @@ export interface Column {
   isProduct?: boolean
   isInput?: boolean        // 입력 열 전용 (노란 배경)
   editable?: boolean       // 숫자 인라인 편집 (input, in_qty, out_qty)
-  editableText?: boolean   // 문자열 인라인 편집 (note)
+  isNote?: boolean         // 비고 3종 — 이모지만 표시, hover 말풍선, 클릭 → 상세 패널
   opensOrderStatus?: boolean // 값이 있는 칸 클릭 → 상세 패널 [주문상황] 탭
   borderLeft?: boolean     // 좌측 옅은 border (그룹 구분용)
   colClass?: string        // 추가 CSS 클래스 (배경색 등)
@@ -161,7 +172,7 @@ export const COLUMNS: Column[] = [
   // 출고 — 창고에서 내보낼 수량 (DB 칼럼명은 in_qty 그대로, 창고 수량을 넘지 못한다)
   { key: 'in_qty',   label: '출고',     width: '46px', editable: true, colClass: 'col-in-qty' },
   { key: 'out_qty',  label: '반출',     width: '46px', editable: true, colClass: 'col-out-qty' },
-  { key: 'note',     label: 'note',     width: '70px', editableText: true },
+  { key: 'note',     label: 'note',     width: '70px', isNote: true },
 ]
 
 // ── 반품 재고 집계 ─────────────────────────────────────────────
@@ -291,7 +302,7 @@ export function usePurchaseManagement() {
   const initialSearch = readInitialSearch(useLocation().state)
   const [searchValue, setSearchValue] = useState(initialSearch)
   const [searchQuery, setSearchQuery] = useState(initialSearch)
-  // 검색 모드: 'product'(상품검색, 기존) | 'note'(노트검색 — si_rg_items.note)
+  // 검색 모드: 'product'(상품검색, 기존) | 'note'(노트검색 — 비고 3종)
   const [searchMode, setSearchMode] = useState<'product' | 'note'>('product')
 
   /* ── 데이터 & 페이지네이션 ───────────────────────────────── */
@@ -341,12 +352,6 @@ export function usePurchaseManagement() {
   const [saving, setSaving] = useState(false)
   const [resettingInputs, setResettingInputs] = useState(false)
 
-  /* ── 노트(문자열) 인라인 편집 ───────────────────────────────
-     draft 는 셀 <input> 지역 상태 (위 인라인 편집과 동일한 이유) */
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
-  const [pendingNotes, setPendingNotes] = useState<Map<string, string | null>>(new Map())
-  const dbOriginalNotesRef = useRef<Map<string, string | null>>(new Map())
-
   /* ── 상품 상세 패널 ──────────────────────────────────────── */
   const [detailPanelOpen, setDetailPanelOpen] = useState(false)
   const [detailItem, setDetailItem] = useState<RgItem | null>(null)
@@ -377,8 +382,8 @@ export function usePurchaseManagement() {
   /* ── 창고 재고 (barcode → si_stocks.qty 합산) ──────────── */
   const [warehouseQtyMap, setWarehouseQtyMap] = useState<Map<string, number>>(new Map())
 
-  /* ── 필터 (입력(input) / 주문(order_qty) / 출고(in_qty) / 반출 / 창고 재고 / C.재고 / 개인 / NO 바코드 / 📌 노트) ─ */
-  type FilterKey = 'input' | 'order' | 'in_qty' | 'out_qty' | 'warehouse' | 'c_stock' | 'personal' | 'no_barcode' | 'note'
+  /* ── 필터 (입력(input) / 주문(order_qty) / 출고(in_qty) / 반출 / 창고 재고 / C.재고 / 개인 / NO 바코드 / 비고 💌 📌 🚀) ─ */
+  type FilterKey = 'input' | 'order' | 'in_qty' | 'out_qty' | 'warehouse' | 'c_stock' | 'personal' | 'no_barcode' | NoteFilterKey
   const [activeFilter, setActiveFilter] = useState<FilterKey | null>(null)
 
   /* ── [상품기준] 체크박스 — 필터·정렬 조건의 적용 단위 (기본: 상품) ─
@@ -451,7 +456,7 @@ export function usePurchaseManagement() {
       result = result.filter((item) => item.item_status === 'NOT_AVAILABLE')
     }
 
-    // ── STEP A: 필터 토글 (input/in_qty/out_qty/order/warehouse/c_stock/personal/no_barcode/note) ──
+    // ── STEP A: 필터 토글 (input/in_qty/out_qty/order/warehouse/c_stock/personal/no_barcode/note:*) ──
     //   각 필터는 '옵션 한 행이 조건에 맞는가' 만 정의하고,
     //   상품 단위 확장 여부는 [상품기준] 체크박스(applyMatchScope)가 정한다.
     let matchesFilter: ((item: RgItem) => boolean) | null = null
@@ -486,9 +491,10 @@ export function usePurchaseManagement() {
     else if (activeFilter === 'no_barcode') {
       matchesFilter = (item) => !item.barcode || item.barcode.trim() === ''
     }
-    // 📌 노트 필터: note(메모) 데이터가 있는 행만
-    else if (activeFilter === 'note') {
-      matchesFilter = (item) => !!item.note && item.note.trim() !== ''
+    // 비고 필터(💌 📌 🚀): 그 비고가 있는 행만
+    else if (activeFilter) {
+      const noteDef = PURCHASE_NOTES.find((d) => noteFilterKeyOf(d.kind) === activeFilter)
+      if (noteDef) matchesFilter = (item) => noteTextOf(item, noteDef.kind) !== null
     }
     if (matchesFilter) result = applyMatchScope(result, matchesFilter, productScope)
 
@@ -504,10 +510,7 @@ export function usePurchaseManagement() {
         .filter(Boolean)
 
       if (tokens.length > 0) {
-        // ── 노트검색 모드: si_rg_items.note 부분 일치 ──
-        const matchNote = (item: RgItem, token: string): boolean =>
-          !!item.note && item.note.toLowerCase().includes(token.toLowerCase())
-
+        // ── 노트검색 모드: 비고 3종 중 하나라도 부분 일치 (matchesAnyNote) ──
         // ── 상품검색 모드(기존): 숫자=ID 정확 일치, 그 외=상품명/옵션명/바코드 부분 일치 ──
         const matchProduct = (item: RgItem, token: string): boolean => {
           if (/^\d+$/.test(token)) {
@@ -525,7 +528,7 @@ export function usePurchaseManagement() {
           )
         }
 
-        const matchToken = searchMode === 'note' ? matchNote : matchProduct
+        const matchToken = searchMode === 'note' ? matchesAnyNote : matchProduct
         result = result.filter((item) => tokens.some((token) => matchToken(item, token)))
       }
     }
@@ -722,6 +725,7 @@ export function usePurchaseManagement() {
     ]
     if (r.deleted > 0) lines.push(`목록에 없어 정리: ${r.deleted.toLocaleString()}건`)
     if (r.errors > 0) lines.push(`저장 실패: ${r.errors.toLocaleString()}건 (콘솔 확인)`)
+    if (r.sharedNoteFillFailed) lines.push('새 옵션에 상품 전체 비고를 채우지 못했습니다. 상세 패널에서 확인해 주세요.')
     if (r.deleteSkipped) lines.push('저장 실패가 있어 정리(삭제)는 건너뛰었습니다. 다시 실행해 주세요.')
     return lines.join('\n')
   }
@@ -1345,67 +1349,8 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     setEditingCell({ id: itemId, field })
   }, [])
 
-  // ── 노트(문자열) 편집 ────────────────────────────────────────
-  /** 노트 셀 클릭 → 편집 모드 진입 */
-  const handleNoteClick = useCallback((itemId: string) => {
-    setEditingNoteId(itemId)
-  }, [])
-
-  /** 노트 확정 → DB 원본과 비교 → 변경/되돌리기 판정 (handleCellBlur 와 동일 패턴) */
-  const handleNoteBlur = useCallback((
-    itemId: string,
-    currentValue: string | null,
-    draft: string,
-  ) => {
-    setEditingNoteId(null)
-    const newValue = draft === '' ? null : draft
-
-    // DB 원본 기록 (첫 편집 시에만)
-    const origMap = dbOriginalNotesRef.current
-    if (!origMap.has(itemId)) origMap.set(itemId, currentValue)
-    const dbOriginal = origMap.get(itemId) ?? null
-
-    // DB 원본과 동일 → 되돌리기 (pending 제거)
-    if (newValue === dbOriginal) {
-      setItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, note: dbOriginal } : it)))
-      setPendingNotes((prev) => {
-        const next = new Map(prev)
-        next.delete(itemId)
-        return next
-      })
-      origMap.delete(itemId)
-      return
-    }
-
-    // 변경됨 → 로컬 반영 + pending 기록
-    setItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, note: newValue } : it)))
-    setPendingNotes((prev) => {
-      const next = new Map(prev)
-      next.set(itemId, newValue)
-      return next
-    })
-  }, [])
-
-  /** 상세 패널 비고 — 즉시 저장 (테이블 [저장] 거치지 않음) */
-  const saveDetailNote = useCallback(async (itemId: string, note: string) => {
-    const val = note.trim() === '' ? null : note.trim()
-    setItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, note: val } : it)))
-    // 인라인 편집 pending 과 충돌 방지
-    setPendingNotes((prev) => {
-      const next = new Map(prev)
-      next.delete(itemId)
-      return next
-    })
-    dbOriginalNotesRef.current.delete(itemId)
-    try {
-      // supabase 는 실패해도 throw 하지 않는다 — 응답의 error 를 확인한다
-      const { error } = await supabase.from('si_rg_items').update({ note: val }).eq('id', itemId)
-      if (error) throw error
-    } catch (e) {
-      console.error('[saveDetailNote] 실패:', e)
-      alert('비고 저장에 실패했습니다.')
-    }
-  }, [])
+  // ── 비고 3종 — 상세 패널에서 즉시 저장 (테이블 [저장] 을 거치지 않음) ──
+  const noteActions = usePurchaseNotes(itemsRef, setItems)
 
   /** 상세 패널 가격 변경 — 쿠팡 반영 성공 후 DB(sale_price·price_updated_at) 기록 */
   const saveDetailPrice = useCallback(async (itemId: string, price: number) => {
@@ -1513,16 +1458,15 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     })
   }, [])
 
-  /** 일괄 저장 (input + in_qty + out_qty + note, 행 단위 병합) */
+  /** 일괄 저장 (input + in_qty + out_qty, 행 단위 병합) */
   /** @returns 저장 성공 여부 — 이탈 가드(UnsavedChangesGuard)가 이동 여부를 판단한다 */
   const handleSaveInputs = async (): Promise<boolean> => {
-    if (pendingEdits.size === 0 && pendingNotes.size === 0) return true
+    if (pendingEdits.size === 0) return true
 
     setSaving(true)
     try {
       const BATCH = 50
       const savedEdits: typeof pendingEdits = new Map()
-      const savedNotes: typeof pendingNotes = new Map()
 
       // ── 숫자 필드 (input/in_qty/out_qty) ──
       const entries = Array.from(pendingEdits.entries())
@@ -1538,22 +1482,6 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
           // 0행 수정(그사이 지워진 행)도 실패다
           if (error || !data?.length) console.error('[저장] 수량 저장 실패:', id, error ?? '고친 행 없음')
           else savedEdits.set(id, changes)
-        })
-      }
-
-      // ── 노트 (문자열) ──
-      const noteEntries = Array.from(pendingNotes.entries())
-      for (let i = 0; i < noteEntries.length; i += BATCH) {
-        const batch = noteEntries.slice(i, i + BATCH)
-        const responses = await Promise.all(
-          batch.map(([id, note]) =>
-            supabase.from('si_rg_items').update({ note }).eq('id', id).select('id'),
-          ),
-        )
-        responses.forEach(({ data, error }, idx) => {
-          const [id, note] = batch[idx]
-          if (error || !data?.length) console.error('[저장] 노트 저장 실패:', id, error ?? '고친 행 없음')
-          else savedNotes.set(id, note)
         })
       }
 
@@ -1593,29 +1521,10 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
         return next
       })
 
-      const reEditedNotes = new Map<string, string | null>()
-      savedNotes.forEach((note, id) => {
-        const row = rowById.get(id)
-        const current = row ? row.note ?? null : note
-        if (current === note) {
-          dbOriginalNotesRef.current.delete(id)
-        } else {
-          dbOriginalNotesRef.current.set(id, note)
-          reEditedNotes.set(id, current)
-        }
-      })
-      setPendingNotes((prev) => {
-        const next = new Map(prev)
-        savedNotes.forEach((_, id) => next.delete(id))
-        reEditedNotes.forEach((note, id) => next.set(id, note))
-        return next
-      })
-
       const failedEdits = entries.length - savedEdits.size
-      const failedNotes = noteEntries.length - savedNotes.size
-      if (failedEdits + failedNotes > 0) {
+      if (failedEdits > 0) {
         alert(
-          `저장하지 못한 행이 있습니다 (수량 ${failedEdits}건 · 노트 ${failedNotes}건).\n`
+          `저장하지 못한 행이 있습니다 (${failedEdits}건).\n`
           + '저장하지 못한 값은 화면에 남아 있습니다 — 다시 [저장] 해 주세요.',
         )
         return false
@@ -1986,7 +1895,14 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
   // 상품 상세 패널
   // ══════════════════════════════════════════════════════════════
 
-  // 상품정보 칸 → [상품 상세] 탭, '주문' 열 칸 → [주문상황] 탭으로 연다
+  // 패널은 화면 items 의 지금 행을 보여 준다 (비고 · 가격 저장이 바로 반영되게).
+  // 동기화로 행이 사라졌으면 열 때의 행.
+  const liveDetailItem = useMemo(
+    () => (detailItem?.id ? items.find((it) => it.id === detailItem.id) ?? detailItem : detailItem),
+    [items, detailItem],
+  )
+
+  // 상품정보 · note 칸 → [상품 상세] 탭, '주문' 열 칸 → [주문상황] 탭으로 연다
   const handleProductClick = useCallback((item: RgItem, tab: ProductDetailTab = 'detail') => {
     setDetailItem(item)
     setDetailTab(tab)
@@ -2368,12 +2284,8 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     handleCellClick,
     handleCellBlur,
 
-    // 노트(문자열) 인라인 편집
-    editingNoteId,
-    handleNoteClick,
-    handleNoteBlur,
-    pendingNotes,
-    saveDetailNote,
+    // 비고 3종 (상세 패널)
+    noteActions,
     saveDetailPrice,
 
     // 저장 / 입력 초기화
@@ -2405,7 +2317,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     // 상품 상세
     detailPanelOpen,
     setDetailPanelOpen,
-    detailItem,
+    detailItem: liveDetailItem,
     detailTab,
     handleProductClick,
 

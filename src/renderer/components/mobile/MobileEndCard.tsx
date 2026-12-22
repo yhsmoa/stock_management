@@ -1,12 +1,14 @@
 /* ================================================================
-   모바일 출고리스트 — 마지막 완료 카드 (요약 · 부족/없음 줄 목록)
+   모바일 출고리스트 — 마지막 완료 카드 (요약 · 박스별 담긴 수량 · 부족/없음 줄 목록)
    ================================================================ */
 
 import React from 'react'
 import type { OutboundCartItem } from '../../types/outboundCart'
 import {
+  boxText,
   findFirstPending,
   locationText,
+  type BoxContent,
   type DeckSummary,
 } from '../../services/mobileOutboundRules'
 import MobileIcon from './MobileIcon'
@@ -14,6 +16,7 @@ import MobileIcon from './MobileIcon'
 interface Props {
   items: OutboundCartItem[]
   summary: DeckSummary
+  boxContents: BoxContent[]
   onGoTo: (index: number) => void
   onNextCart: () => void
 }
@@ -31,7 +34,7 @@ function endMessage({ left, total, missingQty }: DeckSummary): string {
   return `${total}장 모두 찾았습니다.`
 }
 
-const MobileEndCard: React.FC<Props> = ({ items, summary, onGoTo, onNextCart }) => {
+const MobileEndCard: React.FC<Props> = ({ items, summary, boxContents, onGoTo, onNextCart }) => {
   const { left } = summary
   const missing = items
     .map((item, index) => ({ item, index }))
@@ -59,24 +62,39 @@ const MobileEndCard: React.FC<Props> = ({ items, summary, onGoTo, onNextCart }) 
           ))}
         </div>
 
-        {/* ── 부족 · 없음 줄 (누르면 그 카드로) ── */}
-        {missing.length > 0 && (
-          <div className="mob-misslist">
-            <div className="lab">부족 · 없음으로 입력한 상품</div>
-            {missing.map(({ item, index }) => (
-              <button type="button" key={item.id} className="mob-missrow" onClick={() => onGoTo(index)}>
-                <span className="loc">{locationText(item.location)}</span>
-                <span className="b">
-                  <span className="n">{[item.item_name, item.option_name].filter(Boolean).join(', ')}</span>
-                  <span className="m">
-                    <span className="mob-bc">{item.barcode}</span>
-                    <span>{item.alloc_qty}개 중 {item.picked_qty ?? 0}개 찾음</span>
+        {/* ── 박스별 담긴 수량 · 부족/없음 줄 (길면 이 안에서 스크롤) ── */}
+        <div className="mob-endlist">
+          {boxContents.length > 0 && (
+            <>
+              <div className="lab">박스별 담긴 수량</div>
+              <div className="mob-boxsum">
+                {boxContents.map(({ boxNo, kindCount, qty }) => (
+                  <span key={boxNo ?? 'unboxed'} className={boxNo === null ? 'unboxed' : ''}>
+                    <b>{boxText(boxNo)}</b>{qty > 0 ? `${kindCount}종 ${qty}개` : '비어 있음'}
                   </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+                ))}
+              </div>
+            </>
+          )}
+          {/* 누르면 그 카드로 */}
+          {missing.length > 0 && (
+            <>
+              <div className="lab">부족 · 없음으로 입력한 상품</div>
+              {missing.map(({ item, index }) => (
+                <button type="button" key={item.id} className="mob-missrow" onClick={() => onGoTo(index)}>
+                  <span className="loc">{locationText(item.location)}</span>
+                  <span className="b">
+                    <span className="n">{[item.item_name, item.option_name].filter(Boolean).join(', ')}</span>
+                    <span className="m">
+                      <span className="mob-bc">{item.barcode}</span>
+                      <span>{item.alloc_qty}개 중 {item.picked_qty ?? 0}개 찾음</span>
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
 
         <div className="mob-end-foot">
           {left > 0 && (

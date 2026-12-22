@@ -10,6 +10,8 @@ import {
 } from '../../services/purchaseService'
 import type { RgItem, CoupangProductDetail, ProductDetailTab } from '../../types/purchase'
 import ProductOrderStatusTab from './ProductOrderStatusTab'
+import PurchaseNoteFields from './PurchaseNoteFields'
+import type { PurchaseNoteActions } from './usePurchaseNotes'
 
 // ── 가격 비율 제한 (쿠팡: 기존가 대비 최대 50% 인하 ~ 100% 인상) ──
 const PRICE_MIN_RATIO = 0.5   // 하한 = 기존가 × 0.5
@@ -35,7 +37,7 @@ interface ProductDetailPanelProps {
   onClose: () => void
   item: RgItem | null
   itemWinner?: string | null   // '아이템위너 아님' 등 아이템위너 상태
-  onSaveNote?:(note: string) => void   // 비고 저장 (포커스 아웃 시)
+  noteActions: PurchaseNoteActions   // 비고 3종 저장 · '상품 전체'
   // 가격 변경이 쿠팡에 반영된 뒤 호출 — 부모가 DB(sale_price·price_updated_at)에 기록한다
   onPriceChanged?: (price: number) => void
   // 열릴 때 보일 탭 — 상품정보 칸은 'detail', '주문' 열 칸은 'orders'
@@ -365,33 +367,6 @@ const styles = {
     borderRadius: theme.radius.md,
   },
 
-  /* ── 비고 입력 (하단) ──────────────────────────────────────── */
-  noteSection: {
-    paddingTop: '16px',
-    marginTop: '8px',
-    borderTop: `1px solid ${theme.colors.borderLight}`,
-  },
-  noteLabel: {
-    display: 'block',
-    fontSize: theme.fontSize.sm,
-    fontWeight: 600,
-    color: theme.colors.textPrimary,
-    marginBottom: '6px',
-  },
-  noteInput: {
-    width: '100%',
-    minHeight: '80px',
-    resize: 'vertical' as const,
-    padding: '8px 10px',
-    border: `1px solid ${theme.colors.border}`,
-    borderRadius: theme.radius.md,
-    fontSize: theme.fontSize.base,
-    lineHeight: 1.5,
-    color: theme.colors.textPrimary,
-    outline: 'none',
-    boxSizing: 'border-box' as const,
-    fontFamily: 'inherit',
-  },
 }
 
 // ── 스피너 키프레임 (인라인 삽입) ────────────────────────────────────
@@ -412,7 +387,7 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
   onClose,
   item,
   itemWinner,
-  onSaveNote,
+  noteActions,
   onPriceChanged,
   initialTab = 'detail',
 }) => {
@@ -437,10 +412,6 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
   // 최근 가격 수정 시각 — DB 값으로 시작해 변경 성공 시 즉시 갱신
   const [priceUpdatedAt, setPriceUpdatedAt] = useState<string | null>(null)
   useEffect(() => { setPriceUpdatedAt(item?.price_updated_at ?? null) }, [item?.id, item?.price_updated_at])
-
-  /* ── 비고 입력 draft (선택 상품 변경 시 동기화) ─────────────── */
-  const [noteDraft, setNoteDraft] = useState('')
-  useEffect(() => { setNoteDraft(item?.note ?? '') }, [item?.id, item?.note])
 
   /* ── 클릭 복사 핸들러 (마우스 위치에 "copy" 툴팁 표시) ──────── */
   const handleCopy = useCallback((value: string | null | undefined, e: React.MouseEvent) => {
@@ -834,19 +805,8 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
                 </div>
               )}
 
-              {/* ── 비고 (하단) — 포커스 벗어나면 저장 ──────────── */}
-              <div style={styles.noteSection}>
-                <label style={styles.noteLabel}>📌 비고</label>
-                <textarea
-                  style={styles.noteInput}
-                  value={noteDraft}
-                  placeholder="비고 입력 (입력 후 포커스를 벗어나면 저장)"
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  onBlur={() => {
-                    if (noteDraft !== (item.note ?? '')) onSaveNote?.(noteDraft)
-                  }}
-                />
-              </div>
+              {/* ── 비고 3종 (하단) — 포커스 벗어나면 저장 ──────── */}
+              <PurchaseNoteFields item={item} actions={noteActions} />
             </>
           )}
         </div>

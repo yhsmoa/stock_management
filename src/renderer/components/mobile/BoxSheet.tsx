@@ -1,47 +1,34 @@
 /* ================================================================
-   모바일 출고리스트 — 출고박스 시트
-   - item 없음 : 지금 담는 박스 고르기 (다음 [찾음] 부터 이 번호로 저장)
-   - item 있음 : 이미 처리한 그 줄의 박스만 바꾸기
+   모바일 출고리스트 — 지금 담는 박스 시트
+   카트의 박스(빈 박스 포함)에서 고르거나 [새 박스] 를 만든다.
+   고른 박스가 다음 [찾음] · [부족] 부터 쓰인다.
    ================================================================ */
 
-import React, { useMemo } from 'react'
-import type { OutboundCartItem } from '../../types/outboundCart'
-import { buildBoxOptions, nextBoxNo } from '../../services/mobileOutboundRules'
-import MobileSheetFrame, { SheetItemInfo } from './MobileSheetFrame'
+import React from 'react'
+import type { BoxContent } from '../../services/mobileOutboundRules'
+import BoxTiles from './BoxTiles'
+import MobileSheetFrame from './MobileSheetFrame'
 
 interface Props {
-  items: OutboundCartItem[]
-  item: OutboundCartItem | null
+  contents: BoxContent[]
   currentBox: number
+  saving: boolean
   onClose: () => void
-  onPickCurrent: (boxNo: number) => void
-  onPickItem: (item: OutboundCartItem, boxNo: number) => void
+  onPick: (boxNo: number) => void
+  onCreate: () => void
 }
 
-const BoxSheet: React.FC<Props> = ({ items, item, currentBox, onClose, onPickCurrent, onPickItem }) => {
-  const selected = item ? item.box_no : currentBox
-  // 지금 담는 박스는 아직 아무것도 안 담았어도 고를 수 있어야 한다
-  const options = useMemo(() => buildBoxOptions(items, currentBox), [items, currentBox])
-  const next = nextBoxNo(items)
-  const pick = (boxNo: number) => (item ? onPickItem(item, boxNo) : onPickCurrent(boxNo))
-
-  return (
-    <MobileSheetFrame title={item ? '이 상품의 박스 바꾸기' : '지금 담는 박스'} onClose={onClose}>
-      {item ? <SheetItemInfo item={item} /> : <p>[찾음] · [부족] 을 누르면 고른 박스 번호로 저장됩니다.</p>}
-      <div className="mob-boxgrid">
-        {options.map(({ boxNo, lineCount }) => (
-          <button type="button" key={boxNo} className={boxNo === selected ? 'cur' : ''} onClick={() => pick(boxNo)}>
-            <b>📦 {boxNo}</b>
-            <small>{lineCount > 0 ? `${lineCount}건 담음` : '비어 있음'}</small>
-          </button>
-        ))}
-      </div>
-      <button type="button" className="mob-btn primary" disabled={next === selected} onClick={() => pick(next)}>
-        다음 박스 📦 {next}
-      </button>
-      <button type="button" className="mob-btn ghost" onClick={onClose}>닫기</button>
-    </MobileSheetFrame>
-  )
-}
+const BoxSheet: React.FC<Props> = ({ contents, currentBox, saving, onClose, onPick, onCreate }) => (
+  <MobileSheetFrame title="지금 담는 박스" onClose={onClose}>
+    <p>[찾음] · [부족] 을 누르면 고른 박스에 담깁니다.</p>
+    <div className="mob-boxgrid">
+      <BoxTiles contents={contents} currentBox={currentBox} selected={currentBox} onPick={onPick} />
+    </div>
+    <button type="button" className="mob-btn primary" disabled={saving} onClick={onCreate}>
+      {saving ? '저장 중…' : '새 박스'}
+    </button>
+    <button type="button" className="mob-btn ghost" onClick={onClose}>닫기</button>
+  </MobileSheetFrame>
+)
 
 export default BoxSheet

@@ -5,7 +5,8 @@
 //     진행 중인 저장이 있으면 끝난 뒤에 읽고, 읽는 도중 저장을 시작하면 그 조회는 버린다
 //     (저장 전 값이 저장한 값을 덮지 않게).
 //   - 처리 저장은 화면을 먼저 바꾸고 실패하면 되돌린다. 저장은 한 번에 하나만.
-//   - 네트워크 오류는 같은 값으로 다시 보낸다 (같은 값을 다시 써도 결과가 같다).
+//   - 처리 · 메모는 네트워크 오류면 같은 값으로 다시 보낸다 (같은 값을 다시 써도 결과가 같다).
+//     박스 만들기 · 박스 이동은 응답을 못 받아도 다시 보내지 않는다 — 덱을 다시 읽어 확인한다.
 //   규칙은 services/mobileOutboundRules.ts, DB 는 services/outboundCartService.ts
 // ═══════════════════════════════════════════════════════════════════
 
@@ -13,30 +14,37 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { OutboundCart, OutboundCartItem } from '../types/outboundCart'
 import { getCurrentLabelAccount } from '../services/labelService'
 import {
+  createOutboundCartBox,
+  fetchOutboundCartBoxes,
   fetchOutboundCartItems,
   fetchOutboundCartProgress,
   fetchOutboundCarts,
   markOutboundCartItem,
   OutboundCartChangedError,
+  OutboundCartUnknownResultError,
   saveOutboundCartItemMemo,
-  setOutboundCartItemBox,
+  setOutboundCartItemBoxes,
 } from '../services/outboundCartService'
+import { planBoxMove, unboxedQtyOf } from '../services/outboundCartRules'
 import {
   applyMark,
-  boxNoForMark,
+  boxNosOf,
   findFirstPending,
   findNextPending,
   findNextPendingCart,
   FIRST_BOX_NO,
   isNetworkError,
   isSamePick,
+  mergeBoxNos,
   parseBoxMemory,
   pruneBoxMemory,
   relocateIndex,
   resolveCurrentBox,
   sortItemsForPicking,
+  summarizeBoxes,
   summarizeDeck,
   type BoxMemory,
+  type BoxMoveTarget,
   type MobileCart,
   type PickMark,
 } from '../services/mobileOutboundRules'
@@ -49,6 +57,8 @@ const TOAST_MS = 2600
 const BOX_MEMORY_KEY = 'mobile_outbound_box_v1'
 
 const NO_ACCOUNT_TEXT = '로그인 정보를 찾을 수 없습니다. 다시 로그인해 주세요.'
+const CHANGED_TEXT = '그사이 바뀐 내용이 있습니다 (재고 차감 · 삭제 · 수량 변경).\n다시 불러옵니다.'
+const UNKNOWN_TEXT = '서버 응답을 받지 못했습니다.\n저장됐는지 다시 불러와 확인합니다.'
 const NETWORK_TEXT = '네트워크가 끊겼습니다.\n와이파이 · 데이터를 확인하고 다시 눌러 주세요.'
 
 // ── 타입 ──────────────────────────────────────────────────────────
@@ -58,8 +68,11 @@ export type MobileScreen = 'home' | 'list' | 'deck'
 export type MobileSheet =
   | { kind: 'short'; itemId: string }
   | { kind: 'memo'; itemId: string }
-  /** itemId null = 지금 담는 박스 고르기 · 값이 있으면 그 줄의 박스만 바꾸기 */
-  | { kind: 'box'; itemId: string | null }
+  | { kind: 'shipNote'; itemId: string }
+  /** 지금 담는 박스 고르기 · 새 박스 */
+  | { kind: 'box' }
+  /** 줄의 수량을 다른 박스로 옮기기 (from null = 미배정에서) */
+  | { kind: 'move'; itemId: string; from: number | null }
 
 /** 덱을 이 카드로 넘기라는 요청 (같은 자리로 다시 보낼 수 있게 매번 새 객체) */
 export interface DeckMove {
@@ -180,6 +193,8 @@ export function useMobileOutbound() {
   const [move, setMove] = useState<DeckMove>({ index: 0, instant: true })
   const [deckStatus, setDeckStatus] = useState<LoadStatus>('idle')
   const [deckError, setDeckError] = useState('')
+  /** 카트에 만들어져 있는 박스 번호 (빈 박스 포함) */
+  const [boxNos, setBoxNos] = useState<number[]>([])
   const [currentBox, setCurrentBox] = useState(FIRST_BOX_NO)
   const [sheet, setSheet] = useState<MobileSheet | null>(null)
   const deckSeq = useRef(0)
@@ -209,9 +224,10 @@ export function useMobileOutbound() {
     try {
       if (!userId) throw new Error(NO_ACCOUNT_TEXT)
       await pendingSave.current
-      const [openCarts, rows] = await Promise.all([
+      const [openCarts, rows, boxes] = await Promise.all([
         fetchOutboundCarts(userId, { onlyOpen: true }),
         fetchOutboundCartItems(userId, target.id),
+        fetchOutboundCartBoxes(userId, target.id),
       ])
       if (seq !== deckSeq.current) return 'stale'
 
@@ -233,7 +249,9 @@ export function useMobileOutbound() {
       const at = first
         ? findFirstPending(sorted)
         : relocateIndex(sorted, before.items[before.index]?.id ?? null, before.index)
-      if (first) setCurrentBox(resolveCurrentBox(sorted, readBoxMemory(userId)[target.id]))
+      const existingBoxNos = mergeBoxNos(boxes.map((box) => box.box_no), boxNosOf(sorted))
+      if (first) setCurrentBox(resolveCurrentBox(existingBoxNos, readBoxMemory(userId)[target.id]))
+      setBoxNos(existingBoxNos)
       setItems(sorted)
       setIndex(at)
       setMove({ index: at, instant: true })
@@ -252,6 +270,7 @@ export function useMobileOutbound() {
     listSeq.current += 1   // 목록을 새로 읽던 중이면 버린다 (돌아올 때 다시 읽는다)
     setCart(target)
     setItems([])
+    setBoxNos([])
     setIndex(0)
     setDeckError('')
     setSheet(null)
@@ -280,74 +299,94 @@ export function useMobileOutbound() {
     setItems((prev) => prev.map((item) => (item.id === row.id ? row : item)))
   }, [])
 
+  /** 저장으로 새로 생긴 박스를 목록에 더한다 (비워져도 DB 에는 남는다) */
+  const addBoxNos = useCallback((cartId: string, added: readonly number[]) => {
+    if (live.current.cart?.id === cartId) setBoxNos((prev) => mergeBoxNos(prev, added))
+  }, [])
+
   /**
-   * 줄 하나 저장 — 성공하면 true.
-   *   optimistic: 먼저 보여 줄 모습 (null = 저장된 뒤에만 바꾼다)
-   *   isSaved   : 응답을 못 받았을 때, 다시 읽은 줄이 이미 저장된 모습인가
+   * 저장 하나를 잠금 안에서 실행 — 성공하면 true.
+   *   그사이 바뀜 · 응답 없음(반영 여부 모름)이면 잠금을 푼 뒤 덱을 다시 읽는다 (차감 완료면 목록으로).
+   *   그 밖의 실패는 사유를 알린다. 화면 되돌리기는 work 가 한다.
    */
-  const saveItem = useCallback(async (
-    before: OutboundCartItem,
-    optimistic: OutboundCartItem | null,
-    request: (uid: string) => Promise<OutboundCartItem>,
-    isSaved: (row: OutboundCartItem) => boolean,
+  const runLocked = useCallback(async (
+    work: (uid: string, cartId: string) => Promise<void>,
   ): Promise<boolean> => {
     const { cart: savedCart } = live.current
-    if (!userId || !savedCart || pendingSave.current) return false
+    if (!userId || !savedCart) return false
+    if (pendingSave.current) {
+      showToast('앞의 저장이 끝나지 않았습니다. 잠시 뒤 다시 눌러 주세요.')
+      return false
+    }
 
     // ── 잠금 · 읽는 중이던 덱은 버린다 (저장 전 값이라) ──
     let release = () => {}
     pendingSave.current = new Promise<void>((resolve) => { release = resolve })
     setSaving(true)
     deckSeq.current += 1
-    setDeckStatus('ready')
-    if (optimistic) replaceItem(optimistic)
+    setDeckStatus((prev) => (prev === 'loading' ? 'ready' : prev))
 
-    const isStillOpen = () => live.current.screen === 'deck' && live.current.cart?.id === savedCart.id
-    let changed = false
+    let reloadReason = ''
     try {
-      replaceItem(await withNetworkRetry(() => request(userId)))
+      await work(userId, savedCart.id)
       return true
     } catch (e) {
-      if (optimistic) replaceItem(before)
-
-      if (e instanceof OutboundCartChangedError) {
-        changed = true
-        return false
-      }
-      // ── 응답을 못 받음 — 저장됐는지 다시 읽어 화면을 맞춘다 ──
-      if (isNetworkError(e)) {
-        try {
-          const row = (await fetchOutboundCartItems(userId, savedCart.id)).find((r) => r.id === before.id)
-          if (row) {
-            replaceItem(row)
-            if (isSaved(row)) {
-              showToast('연결이 불안정했지만 저장은 됐습니다.')
-              return true
-            }
-          }
-        } catch (readError) {
-          console.error('[useMobileOutbound:saveItem] 저장 확인 실패', readError)
-        }
-      }
-      showToast(`저장 실패 — ${errorText(e)}`)
+      if (e instanceof OutboundCartChangedError) reloadReason = CHANGED_TEXT
+      else if (e instanceof OutboundCartUnknownResultError) reloadReason = UNKNOWN_TEXT
+      else showToast(`저장 실패 — ${errorText(e)}`)
       return false
     } finally {
       pendingSave.current = null
       setSaving(false)
       release()
-      // ── 그사이 바뀐 줄 — 잠금을 푼 뒤 덱을 다시 읽는다 (차감 완료면 목록으로) ──
-      if (changed) {
-        showToast('그사이 바뀐 줄입니다 (재고 차감 · 삭제 · 배정 수량 변경).\n다시 불러옵니다.')
-        if (isStillOpen()) {
+      if (reloadReason) {
+        showToast(reloadReason)
+        if (live.current.screen === 'deck' && live.current.cart?.id === savedCart.id) {
           setSheet(null)
           void loadDeck(savedCart, false)
         }
       }
     }
-  }, [loadDeck, replaceItem, showToast, userId])
+  }, [loadDeck, showToast, userId])
 
-  /** 줄 처리 저장 (찾음 · 부족 · 없음 · 대기로 되돌리기) */
-  const saveMark = useCallback((item: OutboundCartItem, mark: PickMark): Promise<boolean> => {
+  /**
+   * 줄 하나 저장 (처리 · 메모 — 같은 값을 다시 보내도 되는 것만).
+   *   optimistic: 먼저 보여 줄 모습 (null = 저장된 뒤에만 바꾼다)
+   *   isSaved   : 응답을 못 받았을 때, 다시 읽은 줄이 이미 저장된 모습인가
+   */
+  const saveItem = useCallback((
+    before: OutboundCartItem,
+    optimistic: OutboundCartItem | null,
+    request: (uid: string) => Promise<OutboundCartItem>,
+    isSaved: (row: OutboundCartItem) => boolean,
+  ): Promise<boolean> => runLocked(async (uid, cartId) => {
+    const commit = (row: OutboundCartItem) => {
+      replaceItem(row)
+      addBoxNos(cartId, boxNosOf([row]))
+    }
+    if (optimistic) replaceItem(optimistic)
+    try {
+      commit(await withNetworkRetry(() => request(uid)))
+    } catch (e) {
+      if (optimistic) replaceItem(before)
+      if (!isNetworkError(e)) throw e
+
+      // ── 응답을 못 받음 — 저장됐는지 다시 읽어 화면을 맞춘다 ──
+      let row: OutboundCartItem | undefined
+      try {
+        row = (await fetchOutboundCartItems(uid, cartId)).find((r) => r.id === before.id)
+      } catch (readError) {
+        console.error('[useMobileOutbound:saveItem] 저장 확인 실패', readError)
+      }
+      if (row) commit(row)
+      if (!row || !isSaved(row)) throw e
+      showToast('연결이 불안정했지만 저장은 됐습니다.')
+    }
+  }), [addBoxNos, replaceItem, runLocked, showToast])
+
+  /** 줄 처리 저장 (찾음 · 부족 · 없음 · 대기로 되돌리기) — 늘어난 수량은 지금 담는 박스에 들어간다 */
+  const saveMark = useCallback((item: OutboundCartItem, pickedQty: number | null): Promise<boolean> => {
+    const mark: PickMark = { pickedQty, boxNo: live.current.currentBox }
     const optimistic = applyMark(item, mark, worker, new Date().toISOString())
     return saveItem(
       item,
@@ -364,51 +403,81 @@ export function useMobileOutbound() {
   }, [goTo])
 
   // ── [찾음] = 배정 수량 전부 ───────────────────────────────────
-  const markFound = useCallback(async () => {
-    const { items: rows, index: at, currentBox: box } = live.current
-    const item = rows[at]
-    if (!item) return
-    // 이미 찾아 박스에 담은 줄 — 다시 쓰면 처리자 · 시각만 바뀐다
-    if (item.pick_status === 'FOUND' && item.box_no !== null) {
-      goTo(findNextPending(rows, at))
+  const markFound = useCallback(async (item: OutboundCartItem) => {
+    if (pendingSave.current) return   // 두 번 누른 것은 조용히 무시
+    // 이미 다 찾아 전부 박스에 담은 줄 — 다시 쓰면 처리자 · 시각만 바뀐다
+    if (item.pick_status === 'FOUND' && unboxedQtyOf(item) === 0) {
+      const { items: rows } = live.current
+      goTo(findNextPending(rows, rows.findIndex((row) => row.id === item.id)))
       return
     }
-    const mark = { pickedQty: item.alloc_qty, boxNo: boxNoForMark(item, item.alloc_qty, box) }
-    if (await saveMark(item, mark)) advanceFrom(item.id)
+    if (await saveMark(item, item.alloc_qty)) advanceFrom(item.id)
   }, [advanceFrom, goTo, saveMark])
 
   // ── [부족] 키패드 확인 ────────────────────────────────────────
   const confirmShort = useCallback(async (item: OutboundCartItem, pickedQty: number) => {
     setSheet(null)
-    const mark = { pickedQty, boxNo: boxNoForMark(item, pickedQty, live.current.currentBox) }
-    if (await saveMark(item, mark)) advanceFrom(item.id)
+    if (await saveMark(item, pickedQty)) advanceFrom(item.id)
   }, [advanceFrom, saveMark])
 
   // ── [취소] = 대기로 되돌림 ────────────────────────────────────
   const clearMark = useCallback((item: OutboundCartItem) => {
-    void saveMark(item, { pickedQty: null, boxNo: null })
+    void saveMark(item, null)
   }, [saveMark])
 
-  // ── 출고박스 ──────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════
+  // 출고박스
+  // ══════════════════════════════════════════════════════════════
+
   /** 지금 담는 박스 바꾸기 (이 폰에 기억) */
-  const chooseCurrentBox = useCallback((boxNo: number) => {
-    setSheet(null)
-    setCurrentBox(boxNo)
-    const opened = live.current.cart
-    if (userId && opened) writeBoxMemory(userId, { ...readBoxMemory(userId), [opened.id]: boxNo })
+  const applyCurrentBox = useCallback((cartId: string, boxNo: number) => {
+    if (live.current.cart?.id === cartId) setCurrentBox(boxNo)
+    if (userId) writeBoxMemory(userId, { ...readBoxMemory(userId), [cartId]: boxNo })
   }, [userId])
 
-  /** 처리한 줄의 박스만 바꾸기 */
-  const changeItemBox = useCallback((item: OutboundCartItem, boxNo: number) => {
+  const chooseCurrentBox = useCallback((boxNo: number) => {
     setSheet(null)
-    if (item.box_no === boxNo) return
-    void saveItem(
-      item,
-      { ...item, box_no: boxNo },
-      (uid) => setOutboundCartItemBox(uid, item.id, boxNo),
-      (row) => row.box_no === boxNo,
-    )
-  }, [saveItem])
+    if (live.current.cart) applyCurrentBox(live.current.cart.id, boxNo)
+  }, [applyCurrentBox])
+
+  /** [새 박스] — 번호는 DB 가 정한다 (두 폰이 같은 번호를 따로 만들지 않게). 만든 박스가 지금 담는 박스가 된다 */
+  const createBox = useCallback(async () => {
+    const ok = await runLocked(async (uid, cartId) => {
+      const boxNo = await createOutboundCartBox(uid, cartId)
+      addBoxNos(cartId, [boxNo])
+      applyCurrentBox(cartId, boxNo)
+      showToast(`새 박스 📦 ${boxNo} — 지금부터 여기에 담습니다.`)
+    })
+    if (ok) setSheet((prev) => (prev?.kind === 'box' ? null : prev))
+  }, [addBoxNos, applyCurrentBox, runLocked, showToast])
+
+  /** 줄의 수량 일부 · 전부를 다른 박스로 (from null = 미배정에서). 지금 담는 박스는 바꾸지 않는다 */
+  const moveBoxQty = useCallback((
+    item: OutboundCartItem,
+    from: number | null,
+    target: BoxMoveTarget,
+    qty: number,
+  ) => {
+    setSheet(null)
+    void runLocked(async (uid, cartId) => {
+      let to = target === 'unbox' ? null : target
+      if (to === 'new') {
+        to = await createOutboundCartBox(uid, cartId)
+        addBoxNos(cartId, [to])   // 옮기기가 실패해도 만든 박스는 남는다
+      }
+      const boxes = planBoxMove(item, from, to, qty)
+      replaceItem({ ...item, boxes })
+      try {
+        await setOutboundCartItemBoxes(uid, cartId, [
+          { itemId: item.id, expectedPickedQty: item.picked_qty ?? 0, boxes },
+        ])
+      } catch (e) {
+        replaceItem(item)
+        throw e
+      }
+      addBoxNos(cartId, boxes.map((box) => box.box_no))
+    })
+  }, [addBoxNos, replaceItem, runLocked])
 
   // ── 메모 (저장된 뒤에 시트를 닫는다 — 실패해도 쓴 글이 남게) ──
   const saveMemo = useCallback(async (item: OutboundCartItem, memo: string) => {
@@ -431,6 +500,7 @@ export function useMobileOutbound() {
   }, [])
 
   const summary = useMemo(() => summarizeDeck(items), [items])
+  const boxContents = useMemo(() => summarizeBoxes(items, boxNos), [items, boxNos])
 
   return {
     worker, screen, toast, showToast, saving,
@@ -439,8 +509,8 @@ export function useMobileOutbound() {
     // 덱
     cart, items, index, setIndex, move, goTo, summary, deckStatus, deckError, reloadDeck,
     // 처리 · 시트
-    currentBox, sheet, setSheet, closeSheet,
-    markFound, confirmShort, clearMark, chooseCurrentBox, changeItemBox, saveMemo,
+    currentBox, boxContents, sheet, setSheet, closeSheet,
+    markFound, confirmShort, clearMark, chooseCurrentBox, createBox, moveBoxQty, saveMemo,
   }
 }
 

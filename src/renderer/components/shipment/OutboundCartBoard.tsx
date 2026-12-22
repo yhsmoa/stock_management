@@ -1,12 +1,15 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import Button from '../common/Button'
-import OutboundCartTable from './OutboundCartTable'
+import OutboundBoxBar from './OutboundBoxBar'
+import OutboundBoxDialog from './OutboundBoxDialog'
+import OutboundBoxMoveBar from './OutboundBoxMoveBar'
+import OutboundCartTable, { type OutboundCartTableActions } from './OutboundCartTable'
 import type { ShipmentCartState } from '../../pages/useShipmentCart'
 import { theme } from '../../styles/theme'
 
 /* ================================================================
-   출고리스트 › 출고 카트 보기 — 드롭다운 · 안내 줄 · 요약 + 표
-   상태와 동작은 pages/useShipmentCart.ts
+   출고리스트 › 출고 카트 보기 — 드롭다운 · 안내 줄 · 요약 + 박스 줄 + 표
+   상태와 동작은 pages/useShipmentCart.ts · useShipmentCartBoxes.ts
    ================================================================ */
 
 interface CartProps {
@@ -107,12 +110,25 @@ export const OutboundCartMessages: React.FC<CartProps> = ({ cart }) => (
 )
 
 // ══════════════════════════════════════════════════════════════════
-// 요약 + 버튼 + 표
+// 요약 + 버튼 + 박스 + 표
 // ══════════════════════════════════════════════════════════════════
 
 const OutboundCartBoard: React.FC<CartProps> = ({ cart }) => {
-  const { items, summary, selectedCart, isDone, isLoading, busy, shortages, stockError } = cart
+  const { items, summary, selectedCart, isDone, isLoading, busy, shortages, stockError, boxes, notice } = cart
   const isLocked = isLoading || busy !== null
+
+  // ── 표의 조작 (차감이 끝난 카트는 보기만) — 표를 불필요하게 다시 그리지 않게 묶어 둔다 ──
+  const { checkedIds, checkedCount, rows, toggleRow, toggleAll, openEditor } = boxes
+  const { removeItem } = cart
+  const tableActions = useMemo<OutboundCartTableActions | undefined>(() => (isDone ? undefined : {
+    disabled: isLocked,
+    checkedIds,
+    allChecked: rows.length > 0 && checkedCount === rows.length,
+    onToggle: toggleRow,
+    onToggleAll: toggleAll,
+    onEditBoxes: openEditor,
+    onDelete: removeItem,
+  }), [isDone, isLocked, checkedIds, checkedCount, rows, toggleRow, toggleAll, openEditor, removeItem])
 
   // ── 요약 문구 ───────────────────────────────────────────────────
   const summaryParts = summary ? [
@@ -184,12 +200,43 @@ const OutboundCartBoard: React.FC<CartProps> = ({ cart }) => {
           <Button variant="default" onClick={cart.refresh} disabled={isLocked} style={smallButton}>다시 시도</Button>
         </div>
       ) : items ? (
-        <OutboundCartTable
-          items={items}
-          shortages={shortages}
-          onDelete={isDone ? undefined : cart.removeItem}
-          deleteDisabled={isLocked}
-        />
+        <>
+          <OutboundBoxBar
+            overview={boxes.overview}
+            view={boxes.view}
+            onSelect={boxes.selectView}
+            onCreate={isDone ? undefined : boxes.createBox}
+            onDelete={isDone ? undefined : boxes.deleteBox}
+            disabled={isLocked}
+          />
+          {!isDone && checkedCount > 0 && (
+            <OutboundBoxMoveBar
+              boxes={boxes.overview.boxes}
+              view={boxes.view}
+              checkedCount={checkedCount}
+              disabled={isLocked}
+              onMove={boxes.moveChecked}
+            />
+          )}
+          <OutboundCartTable
+            rows={rows}
+            view={boxes.view}
+            shortages={shortages}
+            actions={tableActions}
+          />
+          {!isDone && boxes.editingItem && (
+            <OutboundBoxDialog
+              key={JSON.stringify([boxes.editingItem.id, boxes.editingItem.picked_qty, boxes.editingItem.boxes])}
+              item={boxes.editingItem}
+              boxes={boxes.overview.boxes}
+              busy={isLocked}
+              error={notice?.tone === 'error' ? notice.text : null}
+              onCreateBox={boxes.createBox}
+              onSave={boxes.saveItemBoxes}
+              onClose={boxes.closeEditor}
+            />
+          )}
+        </>
       ) : (
         <div style={{ textAlign: 'center', padding: '40px', color: theme.colors.textMuted }}>
           데이터 불러오는 중...

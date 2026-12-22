@@ -8,6 +8,7 @@
 
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase'
+import { fillSharedNotesForNewOptions } from './purchaseNoteService'
 import { throwIfAborted } from '../utils/rateLimitQueue'
 import type {
   RgItem,
@@ -726,6 +727,8 @@ export interface RgSyncResult {
   errors: number
   /** 저장 실패가 있어 지우기를 건너뛰었는지 ([리셋] 전용) */
   deleteSkipped: boolean
+  /** 새 옵션에 '상품 전체' 비고를 채우지 못했는지 (동기화 자체는 끝난 것) */
+  sharedNoteFillFailed: boolean
 }
 
 /**
@@ -855,6 +858,16 @@ export async function syncRgItemsFromList(
   )
   const errors = insertErrors + updateErrors
 
+  // ── STEP 4-2: 새 옵션 행에 그 상품의 '상품 전체' 비고 채우기 (비고 칼럼만, 빈 행만) ──
+  //   출처 행이 STEP 5 에서 지워질 수 있어 삭제 전에 한다. 실패해도 동기화는 계속한다.
+  let sharedNoteFillFailed = false
+  try {
+    await fillSharedNotesForNewOptions(userId, existing, toInsert.map((r) => r.seller_product_id))
+  } catch (e) {
+    console.error('[syncRgItemsFromList] 상품 전체 비고 채우기 실패:', e)
+    sharedNoteFillFailed = true
+  }
+
   // ── STEP 5: [리셋] — 목록에 없는 행 삭제 (저장이 하나라도 실패하면 건너뛴다) ──
   let deleted = 0
   let deleteSkipped = false
@@ -892,7 +905,7 @@ export async function syncRgItemsFromList(
   console.log(
     `[syncRgItemsFromList] 신규 ${inserted} · 갱신 ${updated} · 그대로 ${unchanged} · 삭제 ${deleted} · 실패 ${errors}`,
   )
-  return { inserted, updated, unchanged, deleted, errors, deleteSkipped }
+  return { inserted, updated, unchanged, deleted, errors, deleteSkipped, sharedNoteFillFailed }
 }
 
 // ══════════════════════════════════════════════════════════════════

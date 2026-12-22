@@ -1,10 +1,11 @@
 /* ================================================================
    출고 카트 타입 — 사입관리 [처리] › 출고 · 출고리스트 · 모바일 출고리스트
    - 표 정의 · 규칙의 단일 기준: docs/sql/2026-12-22_si_outbound_carts.sql
+     · 박스 · 출고요청은 docs/sql/2026-12-22_outbound_boxes_and_notes.sql
    ================================================================ */
 
 // ══════════════════════════════════════════════════════════════════
-// DB 행 (칼럼 그대로)
+// DB 행 (칼럼 그대로 — 줄의 boxes 만 si_outbound_cart_item_boxes 를 붙인 것)
 // ══════════════════════════════════════════════════════════════════
 
 /** OPEN = 차감 전 (재고 예약 중) · DONE = 재고 차감 완료 (고칠 수 없고 카트 삭제만 된다) */
@@ -22,6 +23,19 @@ export interface OutboundCart {
   status: OutboundCartStatus
   deducted_at: string | null
   deducted_by: string | null
+}
+
+/** si_outbound_cart_boxes — 카트의 박스 (1, 2, 3 … 빈 박스도 있을 수 있다) */
+export interface OutboundCartBox {
+  cart_id: string
+  box_no: number
+  created_at: string
+}
+
+/** 줄 하나가 박스 하나에 담긴 수량 (si_outbound_cart_item_boxes) */
+export interface OutboundItemBox {
+  box_no: number
+  qty: number
 }
 
 /** si_outbound_cart_items — 한 줄 = 바코드 × 재고 위치 배정 1건 */
@@ -43,12 +57,25 @@ export interface OutboundCartItem {
   /** null = 대기 */
   pick_status: OutboundPickStatus | null
   picked_qty: number | null
-  box_no: number | null
+  /** 🚀 출고요청 — 카트에 담을 때 사입 화면 값을 복사한 것 */
+  ship_note: string | null
+  /** 📝 창고 메모 — 모바일에서 적는다 */
   memo: string | null
   picked_by: string | null
   picked_at: string | null
   deducted_qty: number | null
   deducted_at: string | null
+  /** 박스마다 담은 수량 (box_no 오름차순). 합 ≤ 찾은 수량 — 남는 만큼은 미배정 */
+  boxes: OutboundItemBox[]
+}
+
+/** 박스 배분을 바꿀 줄 하나 (si_outbound_cart_boxes_set) */
+export interface OutboundItemBoxesEntry {
+  itemId: string
+  /** 화면이 본 찾은 수량 — 그사이 달라졌으면 DB 가 거절한다 */
+  expectedPickedQty: number
+  /** 이 줄의 새 배분 전체 (적지 않은 박스에서는 빠진다) */
+  boxes: OutboundItemBox[]
 }
 
 /** 예약 · 차감 수량 계산에 필요한 칼럼만 — 배정 수량뿐이다 (처리 상태는 수량을 바꾸지 않는다) */
@@ -98,6 +125,8 @@ export interface OutboundRequest {
   imgUrl: string | null
   vendorItemId: string | null
   coupangShipmentSize: string | null
+  /** 🚀 출고요청 — 묶인 행들의 글이 다르면 ' / ' 로 잇는다 */
+  shipNote: string | null
 }
 
 /** 출고 카트에 담을 수 없어 뺀 사입 화면 행 */
@@ -158,6 +187,7 @@ export interface OutboundCartLineInput {
   img_url: string | null
   vendor_item_id: string | null
   coupang_shipment_size: string | null
+  ship_note: string | null
 }
 
 /** si_outbound_cart_add 의 p_rg_updates 한 줄 — 저장 뒤 그 행에 남길 출고 수량 */

@@ -90,7 +90,14 @@ const AllocationRow: React.FC<{ allocation: OutboundAllocation }> = ({ allocatio
   const isShort = shortage > 0
   return (
     <tr style={isShort ? { background: theme.colors.dangerLight } : undefined}>
-      <td style={tdStyle}>{request.itemName || '-'}</td>
+      <td style={tdStyle}>
+        {request.itemName || '-'}
+        {request.shipNote && (
+          <div title="출고요청" style={{ marginTop: 2, fontSize: theme.fontSize.xs, color: theme.colors.textSecondary }}>
+            🚀 {request.shipNote}
+          </div>
+        )}
+      </td>
       <td style={tdStyle}>{request.optionName || '-'}</td>
       <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{request.barcode}</td>
       <td style={{ ...tdStyle, ...numStyle }}>{request.qty.toLocaleString()}</td>

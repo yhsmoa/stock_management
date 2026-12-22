@@ -5,9 +5,14 @@
    - 처리 상태(찾음 · 부족 · 없음)의 기준은 outboundCartRules.pickStatusOf 하나다
    ================================================================ */
 
-import type { OutboundCart, OutboundCartItem, OutboundCartProgress } from '../types/outboundCart'
+import type {
+  OutboundCart,
+  OutboundCartItem,
+  OutboundCartProgress,
+  OutboundItemBox,
+} from '../types/outboundCart'
 import { OutboundCartNetworkError } from './outboundCartErrors'
-import { compareLocation, pickStatusOf } from './outboundCartRules'
+import { compareLocation, pickStatusOf, unboxedQtyOf } from './outboundCartRules'
 
 // ══════════════════════════════════════════════════════════════════
 // 카드 순서 · 진행 집계
@@ -112,58 +117,69 @@ export const FIRST_BOX_NO = 1
 const isBoxNo = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= FIRST_BOX_NO
 
-/** 카트에서 이미 쓴 가장 큰 박스 번호 (없으면 0) */
-export function maxUsedBox(items: readonly Pick<OutboundCartItem, 'box_no'>[]): number {
-  return items.reduce((max, item) => Math.max(max, item.box_no ?? 0), 0)
-}
+type BoxedLine = Pick<OutboundCartItem, 'boxes'>
 
-/** 새 박스 번호 = 쓴 최대 번호 + 1 */
-export const nextBoxNo = (items: readonly Pick<OutboundCartItem, 'box_no'>[]): number =>
-  Math.max(maxUsedBox(items) + 1, FIRST_BOX_NO)
+/** 박스 번호 합치기 — 겹치지 않게, 번호 순 */
+export const mergeBoxNos = (...lists: readonly (readonly number[])[]): number[] =>
+  [...new Set(lists.flat())].sort((a, b) => a - b)
 
-/** 지금 담는 박스 — 이 폰에 기억한 번호 → 카트에서 쓴 최대 번호 → 1 */
-export function resolveCurrentBox(
-  items: readonly Pick<OutboundCartItem, 'box_no'>[],
-  remembered: number | undefined,
-): number {
-  if (isBoxNo(remembered)) return remembered
-  return Math.max(maxUsedBox(items), FIRST_BOX_NO)
-}
-
-export interface BoxOption {
-  boxNo: number
-  /** 그 박스에 담은 줄 수 */
-  lineCount: number
-}
-
-/** 박스 시트의 칸 — 1 ~ (쓴 최대 번호 + 1). 지금 고른 번호가 더 크면 그 번호까지 */
-export function buildBoxOptions(
-  items: readonly Pick<OutboundCartItem, 'box_no'>[],
-  selected: number | null,
-): BoxOption[] {
-  const countByBox = new Map<number, number>()
-  for (const { box_no: boxNo } of items) {
-    if (boxNo !== null) countByBox.set(boxNo, (countByBox.get(boxNo) ?? 0) + 1)
-  }
-  const last = Math.max(nextBoxNo(items), selected ?? 0)
-  return Array.from({ length: last }, (_, i) => {
-    const boxNo = FIRST_BOX_NO + i
-    return { boxNo, lineCount: countByBox.get(boxNo) ?? 0 }
-  })
-}
+/** 줄들이 쓰고 있는 박스 번호 */
+export const boxNosOf = (items: readonly BoxedLine[]): number[] =>
+  mergeBoxNos(items.flatMap((item) => item.boxes.map((box) => box.box_no)))
 
 /**
- * 처리할 때 저장할 박스 번호 — 하나도 못 찾았으면 null.
- *   이미 박스에 담긴 줄의 수량만 고칠 때는 그 박스를 유지한다 (지금 담는 박스로 옮겨 적지 않는다).
+ * 지금 담는 박스 — 이 폰에 기억한 번호 → 카트의 가장 큰 박스 → 1.
+ *   카트에 없는 번호여도 된다 (그 번호로 처음 처리할 때 DB 가 박스를 만든다).
  */
-export function boxNoForMark(
-  item: Pick<OutboundCartItem, 'box_no'>,
-  pickedQty: number,
-  currentBox: number,
-): number | null {
-  if (pickedQty === 0) return null
-  return item.box_no ?? currentBox
+export function resolveCurrentBox(boxNos: readonly number[], remembered: number | undefined): number {
+  if (isBoxNo(remembered)) return remembered
+  return Math.max(FIRST_BOX_NO, ...boxNos)
 }
+
+/** 박스 하나에 담긴 것 (boxNo null = 찾았지만 박스에 안 담은 '미배정') */
+export interface BoxContent {
+  boxNo: number | null
+  /** 상품 종류 수 (바코드 기준 — 같은 상품이 여러 위치에서 와도 1) */
+  kindCount: number
+  qty: number
+}
+
+/** 박스별 담긴 종류 · 개수 — 빈 박스도 0 으로 나온다. 미배정이 있으면 맨 끝 */
+export function summarizeBoxes(
+  items: readonly OutboundCartItem[],
+  boxNos: readonly number[],
+): BoxContent[] {
+  const contentOf = (boxNo: number | null, qtyOf: (item: OutboundCartItem) => number): BoxContent => {
+    const barcodes = new Set<string>()
+    let qty = 0
+    for (const item of items) {
+      const itemQty = qtyOf(item)
+      if (itemQty <= 0) continue
+      barcodes.add(item.barcode)
+      qty += itemQty
+    }
+    return { boxNo, kindCount: barcodes.size, qty }
+  }
+  const contents = mergeBoxNos(boxNos, boxNosOf(items)).map((boxNo) => contentOf(
+    boxNo,
+    (item) => item.boxes.find((box) => box.box_no === boxNo)?.qty ?? 0,
+  ))
+  const unboxed = contentOf(null, unboxedQtyOf)
+  return unboxed.qty > 0 ? [...contents, unboxed] : contents
+}
+
+/** 줄 하나가 담긴 곳 — 박스 번호 순, 미배정이 있으면 맨 끝. 대기 · 없음 줄은 비어 있다 */
+export function boxPartsOf(item: OutboundCartItem): { boxNo: number | null; qty: number }[] {
+  const parts: { boxNo: number | null; qty: number }[] = item.boxes.map((box) => ({ boxNo: box.box_no, qty: box.qty }))
+  const unboxed = unboxedQtyOf(item)
+  return unboxed > 0 ? [...parts, { boxNo: null, qty: unboxed }] : parts
+}
+
+/** 박스 이동 시트에서 고르는 곳 — 번호 · 새 박스 · 박스에서 빼기(미배정으로) */
+export type BoxMoveTarget = number | 'new' | 'unbox'
+
+/** '📦 2' · '미배정' */
+export const boxText = (boxNo: number | null): string => (boxNo === null ? '미배정' : `📦 ${boxNo}`)
 
 // ── 이 폰에 기억하는 현재 박스 (카트 id → 박스 번호) ──
 
@@ -217,13 +233,45 @@ export function parsePadQty(value: string, max: number): number | null {
 // 저장 결과 확인
 // ══════════════════════════════════════════════════════════════════
 
-/** 줄 처리 한 번의 값 (pickedQty null = 대기로 되돌림) */
+/** 줄 처리 한 번의 값 (pickedQty null = 대기로 되돌림, boxNo = 지금 담는 박스) */
 export interface PickMark {
   pickedQty: number | null
   boxNo: number | null
 }
 
-/** 처리한 모습의 줄 — 저장이 끝나기 전에 화면에 먼저 보여 준다 (markOutboundCartItem 이 쓰는 값과 같다) */
+/**
+ * 찾은 수량이 바뀐 뒤의 박스 배분 — si_outbound_cart_mark 와 같은 규칙 (한쪽만 고치지 않는다).
+ *   대기 · 없음 → 모두 비움 / 담은 것이 더 많으면 번호가 큰 박스부터 줄임 /
+ *   모자라면 모자란 만큼(미배정이던 것까지) 지금 담는 박스에
+ */
+export function rebalanceBoxes(
+  boxes: readonly OutboundItemBox[],
+  pickedQty: number | null,
+  boxNo: number | null,
+): OutboundItemBox[] {
+  if (!pickedQty) return []
+  const next = [...boxes].sort((a, b) => a.box_no - b.box_no).map((box) => ({ ...box }))
+  const diff = pickedQty - next.reduce((sum, box) => sum + box.qty, 0)
+
+  if (diff < 0) {
+    let over = -diff
+    for (let i = next.length - 1; i >= 0 && over > 0; i -= 1) {
+      const take = Math.min(next[i].qty, over)
+      next[i].qty -= take
+      over -= take
+    }
+    return next.filter((box) => box.qty > 0)
+  }
+  if (diff > 0 && boxNo !== null) {
+    const target = next.find((box) => box.box_no === boxNo)
+    if (target) target.qty += diff
+    else next.push({ box_no: boxNo, qty: diff })
+    next.sort((a, b) => a.box_no - b.box_no)
+  }
+  return next
+}
+
+/** 처리한 모습의 줄 — 저장이 끝나기 전에 화면에 먼저 보여 준다 (si_outbound_cart_mark 의 결과와 같다) */
 export function applyMark(
   item: OutboundCartItem,
   mark: PickMark,
@@ -231,20 +279,21 @@ export function applyMark(
   at: string,
 ): OutboundCartItem {
   const status = pickStatusOf(mark.pickedQty, item.alloc_qty)
+  const boxes = rebalanceBoxes(item.boxes, mark.pickedQty, mark.boxNo)
   return status === null
-    ? { ...item, pick_status: null, picked_qty: null, box_no: null, picked_by: null, picked_at: null }
-    : { ...item, pick_status: status, picked_qty: mark.pickedQty, box_no: mark.boxNo, picked_by: by, picked_at: at }
+    ? { ...item, pick_status: null, picked_qty: null, picked_by: null, picked_at: null, boxes }
+    : { ...item, pick_status: status, picked_qty: mark.pickedQty, picked_by: by, picked_at: at, boxes }
 }
 
-/** 두 줄의 처리 값이 같은가 — 응답을 못 받은 저장이 실제로 반영됐는지 볼 때 */
-export function isSamePick(
-  a: Pick<OutboundCartItem, 'alloc_qty' | 'pick_status' | 'picked_qty' | 'box_no'>,
-  b: Pick<OutboundCartItem, 'alloc_qty' | 'pick_status' | 'picked_qty' | 'box_no'>,
-): boolean {
+type PickedLine = Pick<OutboundCartItem, 'alloc_qty' | 'pick_status' | 'picked_qty' | 'boxes'>
+
+/** 두 줄의 처리 값 · 박스 배분이 같은가 — 응답을 못 받은 저장이 실제로 반영됐는지 볼 때 */
+export function isSamePick(a: PickedLine, b: PickedLine): boolean {
   return a.alloc_qty === b.alloc_qty
     && a.pick_status === b.pick_status
     && a.picked_qty === b.picked_qty
-    && a.box_no === b.box_no
+    && a.boxes.length === b.boxes.length
+    && a.boxes.every((box) => b.boxes.some((other) => other.box_no === box.box_no && other.qty === box.qty))
 }
 
 /**

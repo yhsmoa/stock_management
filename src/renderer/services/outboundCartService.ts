@@ -1,12 +1,12 @@
 /* ================================================================
-   출고 카트 서비스 (si_outbound_carts · si_outbound_cart_items)
+   출고 카트 서비스 (si_outbound_carts · _cart_items · _cart_boxes · _cart_item_boxes)
    - 사입관리 [처리] › 출고 · 출고리스트 · 모바일 출고리스트가 같이 쓴다
-   - 카트에 담기 · 재고 차감은 DB 함수 한 번 (한 트랜잭션 — 전부 되거나 하나도 안 된다)
-     docs/sql/2026-12-22_si_outbound_carts.sql
+   - 카트에 담기 · 재고 차감 · 줄 처리 · 박스는 DB 함수 한 번 (한 트랜잭션 — 전부 되거나 하나도 안 된다)
+     docs/sql/2026-12-22_si_outbound_carts.sql · 2026-12-22_outbound_boxes_and_notes.sql
    - 모든 함수는 실패하면 throw 한다 (빈 목록으로 삼키지 않는다)
      · OutboundCartChangedError        : 그사이 바뀌어 아무것도 고치지 못함 → 다시 읽기
-     · OutboundCartUnknownResultError  : 담기 · 차감의 응답을 못 받음 → 반영 여부를 확인
-     · OutboundCartNetworkError        : 조회 · 줄 고치기가 서버에 닿지 못함 → 다시 보내도 된다
+     · OutboundCartUnknownResultError  : 담기 · 차감 · 박스 바꾸기의 응답을 못 받음 → 반영 여부를 확인
+     · OutboundCartNetworkError        : 조회 · 줄 처리 · 줄 고치기가 서버에 닿지 못함 → 다시 보내도 된다
      · 그 밖의 Error                   : DB 가 거절 (바뀐 것 없음) — message 를 그대로 보여 준다
    ================================================================ */
 
@@ -15,11 +15,14 @@ import type { CartTarget } from './orderSendService'
 import type {
   OutboundCart,
   OutboundCartAddResult,
+  OutboundCartBox,
   OutboundCartDeductResult,
   OutboundCartItem,
   OutboundCartLineInput,
   OutboundCartProgress,
   OutboundCartStatus,
+  OutboundItemBox,
+  OutboundItemBoxesEntry,
   OutboundQtyLine,
   OutboundRgUpdate,
   OutboundStockInput,
@@ -40,12 +43,25 @@ const PAGE_SIZE = 1000
 const CART_ID_BATCH = 100
 /** .in() 한 번에 넣을 바코드 수 (URL 길이 제한) */
 const BARCODE_BATCH = 100
-/** PostgREST: 함수 없음 · 표 없음 — SQL 파일을 아직 실행하지 않은 DB */
-const MISSING_FEATURE_CODES = new Set(['PGRST202', 'PGRST205'])
+/** PostgREST: 관계 없음 · 함수 없음 · 표 없음 — SQL 파일을 아직 실행하지 않은 DB */
+const MISSING_FEATURE_CODES = new Set(['PGRST200', 'PGRST202', 'PGRST205'])
+/** DB 함수가 '그사이 바뀜' 을 알리는 SQLSTATE */
+const CHANGED_CODE = 'SI001'
 
 const CARTS = 'si_outbound_carts'
 const ITEMS = 'si_outbound_cart_items'
+const BOXES = 'si_outbound_cart_boxes'
+const ITEM_BOXES = 'si_outbound_cart_item_boxes'
 const STOCKS = 'si_stocks'
+
+/** 줄의 칼럼 — 곧 지울 옛 칼럼(box_no)을 읽지 않도록 하나씩 적는다 */
+const ITEM_COLUMNS = [
+  'id', 'created_at', 'cart_id', 'user_id', 'line_seq', 'barcode', 'item_name', 'option_name', 'img_url',
+  'vendor_item_id', 'coupang_shipment_size', 'location', 'alloc_qty', 'pick_status', 'picked_qty',
+  'ship_note', 'memo', 'picked_by', 'picked_at', 'deducted_qty', 'deducted_at',
+] as const satisfies readonly Exclude<keyof OutboundCartItem, 'boxes'>[]
+/** 줄 + 박스 수량을 한 번에 — 따로 읽으면 그사이 바뀐 수량과 어긋날 수 있다 */
+const ITEM_SELECT = `${ITEM_COLUMNS.join(', ')}, boxes:${ITEM_BOXES}(box_no, qty)`
 
 // ══════════════════════════════════════════════════════════════════
 // 오류
@@ -58,29 +74,38 @@ export { OutboundCartChangedError, OutboundCartNetworkError, OutboundCartUnknown
 /**
  * supabase 오류 객체 → Error
  *   - 코드가 없는 오류 = 서버에 닿지 못함 (연결 끊김 · 응답 없음) → OutboundCartNetworkError
+ *   - SI001 = 그사이 바뀜 → OutboundCartChangedError
  *   - 그 밖 = DB 가 답한 문구를 그대로
  */
 function toError(error: { code?: string; message?: string }): Error {
   if (!isDbAnswered(error)) {
     return new OutboundCartNetworkError(error.message || '서버에 연결하지 못했습니다')
   }
+  if (error.code === CHANGED_CODE) return new OutboundCartChangedError(error.message || undefined)
   if (error.code && MISSING_FEATURE_CODES.has(error.code)) {
-    return new Error('DB 에 출고 카트 기능이 아직 없습니다 (docs/sql/2026-12-22_si_outbound_carts.sql)')
+    return new Error('DB 에 출고 카트 기능이 아직 없습니다 (docs/sql/2026-12-22_si_outbound_carts.sql · 2026-12-22_outbound_boxes_and_notes.sql)')
   }
   return new Error(error.message || '알 수 없는 DB 오류')
 }
 
-/** DB 함수 호출 — 응답 없음(반영 여부 모름)과 거절(바뀐 것 없음)을 구분해 throw */
-async function callRpc(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+/**
+ * DB 함수 호출 — 응답 없음(반영 여부 모름)과 거절(바뀐 것 없음)을 구분해 throw.
+ *   repeatable = 같은 값으로 다시 보내도 결과가 같은 함수 → 응답 없음을 OutboundCartNetworkError 로
+ */
+async function callRpc<T = Record<string, unknown>>(
+  name: string,
+  args: Record<string, unknown>,
+  opts: { repeatable?: boolean } = {},
+): Promise<T> {
   const { data, error } = await supabase.rpc(name, args)
   if (error) {
     console.error(`[outboundCartService:${name}]`, error)
-    if (isDbAnswered(error)) throw toError(error)
+    if (opts.repeatable || isDbAnswered(error)) throw toError(error)
     throw new OutboundCartUnknownResultError(
       `서버 응답을 받지 못했습니다 — 이미 처리됐을 수 있으니 출고리스트에서 확인해 주세요. (${error.message || '연결 오류'})`,
     )
   }
-  return (data ?? {}) as Record<string, unknown>
+  return (data ?? {}) as T
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -175,15 +200,37 @@ export async function fetchOpenReservations(userId: string): Promise<Map<string,
   return reserved
 }
 
-/** 카트의 줄 (넣은 순서) */
-export function fetchOutboundCartItems(userId: string, cartId: string): Promise<OutboundCartItem[]> {
-  return fetchAllPages<OutboundCartItem>('fetchOutboundCartItems', (from, to) => supabase
+/** DB 가 준 줄 + 박스 수량 → 화면의 줄 (아는 칼럼만, 박스는 번호 순) */
+function toCartItem(row: Record<string, unknown>, boxes: readonly OutboundItemBox[]): OutboundCartItem {
+  return {
+    ...Object.fromEntries(ITEM_COLUMNS.map((column) => [column, row[column] ?? null])),
+    boxes: [...boxes].sort((a, b) => a.box_no - b.box_no),
+  } as OutboundCartItem
+}
+
+type ItemRow = Record<string, unknown> & { boxes: OutboundItemBox[] | null }
+
+/** 카트의 줄 (넣은 순서) — 줄마다 박스 수량(boxes)을 붙여서 */
+export async function fetchOutboundCartItems(userId: string, cartId: string): Promise<OutboundCartItem[]> {
+  const rows = await fetchAllPages<ItemRow>('fetchOutboundCartItems', (from, to) => supabase
     .from(ITEMS)
-    .select('*')
+    .select(ITEM_SELECT)
     .eq('user_id', userId)
     .eq('cart_id', cartId)
     .order('line_seq', { ascending: true })
     .order('id', { ascending: true })
+    .range(from, to))
+  return rows.map((row) => toCartItem(row, row.boxes ?? []))
+}
+
+/** 카트의 박스 (번호 순, 빈 박스 포함) */
+export function fetchOutboundCartBoxes(userId: string, cartId: string): Promise<OutboundCartBox[]> {
+  return fetchAllPages<OutboundCartBox>('fetchOutboundCartBoxes', (from, to) => supabase
+    .from(BOXES)
+    .select('cart_id, box_no, created_at')
+    .eq('user_id', userId)
+    .eq('cart_id', cartId)
+    .order('box_no', { ascending: true })
     .range(from, to))
 }
 
@@ -278,36 +325,6 @@ export async function deductOutboundCart(
 // 줄 고치기 (차감 전에만)
 // ══════════════════════════════════════════════════════════════════
 
-type ItemPatch = Partial<Pick<
-  OutboundCartItem,
-  'pick_status' | 'picked_qty' | 'box_no' | 'memo' | 'picked_by' | 'picked_at'
->>
-
-/** 차감 전 줄 하나를 고치고 바뀐 행을 돌려준다. 고친 행이 없으면 OutboundCartChangedError */
-async function updateOpenItem(
-  label: string,
-  userId: string,
-  itemId: string,
-  patch: ItemPatch,
-  expectedAllocQty?: number,
-): Promise<OutboundCartItem> {
-  let query = (supabase.from(ITEMS) as any)
-    .update(patch)
-    .eq('id', itemId)
-    .eq('user_id', userId)
-    .is('deducted_at', null)
-  if (expectedAllocQty !== undefined) query = query.eq('alloc_qty', expectedAllocQty)
-
-  const { data, error } = await query.select()
-  if (error) {
-    console.error(`[outboundCartService:${label}]`, error)
-    throw toError(error)
-  }
-  const row = (data as OutboundCartItem[] | null)?.[0]
-  if (!row) throw new OutboundCartChangedError()
-  return row
-}
-
 /** 출고박스 번호 검사 — null 또는 1 이상의 정수 (DB 제약과 같다) */
 function assertBoxNo(boxNo: number | null): void {
   if (boxNo !== null && (!Number.isInteger(boxNo) || boxNo < 1)) {
@@ -316,8 +333,9 @@ function assertBoxNo(boxNo: number | null): void {
 }
 
 /**
- * 줄 처리 — 찾은 수량(찾음 · 부족 · 없음)과 박스 번호.
- *   pickedQty 가 null 이면 대기로 되돌린다 (박스 번호까지 비운다).
+ * 줄 처리 — 찾은 수량(찾음 · 부족 · 없음)과 박스 수량을 한 번에 (si_outbound_cart_mark).
+ *   pickedQty 가 null 이면 대기로 되돌린다. 대기 · 없음이면 박스 수량도 비운다.
+ *   늘어난 수량은 boxNo 박스에 담고(null 이면 미배정), 줄어든 수량은 번호가 큰 박스부터 뺀다.
  *   화면이 본 배정 수량(item.alloc_qty)이 그대로일 때만 고친다 — 그사이 같은 줄에 더 담길 수 있다.
  */
 export async function markOutboundCartItem(
@@ -326,36 +344,73 @@ export async function markOutboundCartItem(
   mark: { pickedQty: number | null; boxNo: number | null; by: string | null },
 ): Promise<OutboundCartItem> {
   assertBoxNo(mark.boxNo)
-  const pickStatus = pickStatusOf(mark.pickedQty, item.alloc_qty)
-  const patch: ItemPatch = pickStatus === null
-    ? { pick_status: null, picked_qty: null, picked_by: null, picked_at: null, box_no: null }
-    : {
-        pick_status: pickStatus,
-        picked_qty: mark.pickedQty,
-        picked_by: mark.by,
-        picked_at: new Date().toISOString(),
-        box_no: mark.boxNo,
-      }
-  return updateOpenItem('markOutboundCartItem', userId, item.id, patch, item.alloc_qty)
+  pickStatusOf(mark.pickedQty, item.alloc_qty)   // 범위를 벗어난 수량은 보내지 않고 throw
+  const data = await callRpc<{ item: Record<string, unknown>; boxes: OutboundItemBox[] }>(
+    'si_outbound_cart_mark',
+    {
+      p_user_id: userId,
+      p_item_id: item.id,
+      p_expected_alloc: item.alloc_qty,
+      p_picked_qty: mark.pickedQty,
+      p_box_no: mark.boxNo,
+      p_by: mark.by,
+    },
+    { repeatable: true },
+  )
+  return toCartItem(data.item, data.boxes)
 }
 
-/** 출고박스 번호만 바꾼다 (null = 비움) */
-export async function setOutboundCartItemBox(
-  userId: string,
-  itemId: string,
-  boxNo: number | null,
-): Promise<OutboundCartItem> {
-  assertBoxNo(boxNo)
-  return updateOpenItem('setOutboundCartItemBox', userId, itemId, { box_no: boxNo })
-}
-
-/** 비고 저장 (빈 글자 = 비움) */
-export function saveOutboundCartItemMemo(
+/** 메모 저장 (빈 글자 = 비움). 고친 행이 없으면 OutboundCartChangedError */
+export async function saveOutboundCartItemMemo(
   userId: string,
   itemId: string,
   memo: string | null,
 ): Promise<OutboundCartItem> {
-  return updateOpenItem('saveOutboundCartItemMemo', userId, itemId, { memo: memo?.trim() || null })
+  const { data, error } = await (supabase.from(ITEMS) as any)
+    .update({ memo: memo?.trim() || null })
+    .eq('id', itemId)
+    .eq('user_id', userId)
+    .is('deducted_at', null)
+    .select(ITEM_SELECT)
+  if (error) {
+    console.error('[outboundCartService:saveOutboundCartItemMemo]', error)
+    throw toError(error)
+  }
+  const row = (data as ItemRow[] | null)?.[0]
+  if (!row) throw new OutboundCartChangedError()
+  return toCartItem(row, row.boxes ?? [])
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 출고박스 (차감 전에만)
+//   응답을 못 받으면 OutboundCartUnknownResultError — 다시 읽어 확인한다
+// ══════════════════════════════════════════════════════════════════
+
+/** 줄들의 박스 배분을 통째로 바꾼다 (전부 되거나 하나도 안 된다). 없는 번호의 박스는 만들어진다 */
+export async function setOutboundCartItemBoxes(
+  userId: string,
+  cartId: string,
+  entries: readonly OutboundItemBoxesEntry[],
+): Promise<void> {
+  await callRpc('si_outbound_cart_boxes_set', {
+    p_user_id: userId,
+    p_cart_id: cartId,
+    p_items: entries.map((entry) => ({
+      item_id: entry.itemId,
+      expected_picked_qty: entry.expectedPickedQty,
+      boxes: entry.boxes,
+    })),
+  })
+}
+
+/** 빈 박스 만들기 — 새 박스 번호를 돌려준다 */
+export function createOutboundCartBox(userId: string, cartId: string): Promise<number> {
+  return callRpc<number>('si_outbound_cart_box_create', { p_user_id: userId, p_cart_id: cartId })
+}
+
+/** 빈 박스 지우기 — 담긴 상품이 있으면 DB 가 거절한다 */
+export async function deleteOutboundCartBox(userId: string, cartId: string, boxNo: number): Promise<void> {
+  await callRpc('si_outbound_cart_box_delete', { p_user_id: userId, p_cart_id: cartId, p_box_no: boxNo })
 }
 
 // ══════════════════════════════════════════════════════════════════

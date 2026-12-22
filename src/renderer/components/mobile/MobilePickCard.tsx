@@ -1,11 +1,11 @@
 /* ================================================================
    모바일 출고리스트 — 카드 1장 (바코드 × 위치 배정 1건)
-   처리 띠 · 순번 · 위치 → 박스 · 이미지 · 상품명 · 메모 · 출고개수
+   처리 띠 · 순번 · 위치 → 박스별 수량 · 출고요청 · 이미지 · 상품명 · 메모 · 출고개수
    ================================================================ */
 
 import React, { useEffect, useState } from 'react'
 import type { OutboundCartItem } from '../../types/outboundCart'
-import { formatPickedAt, locationText, pickLabel } from '../../services/mobileOutboundRules'
+import { boxPartsOf, formatPickedAt, locationText, pickLabel } from '../../services/mobileOutboundRules'
 import { findModelBadge } from '../../utils/label/labelRender'
 import MobileIcon from './MobileIcon'
 
@@ -17,8 +17,11 @@ interface Props {
   onEdit: (item: OutboundCartItem) => void
   onClear: (item: OutboundCartItem) => void
   onOpenMemo: (item: OutboundCartItem) => void
-  /** 처리한 줄 = 그 줄의 박스, 아직이면 지금 담는 박스 */
-  onOpenBox: (item: OutboundCartItem) => void
+  onOpenShipNote: (item: OutboundCartItem) => void
+  /** 아직 안 담은 줄 — 지금 담는 박스 고르기 */
+  onOpenBox: () => void
+  /** 담은 박스(null = 미배정)에서 다른 박스로 옮기기 */
+  onOpenMove: (item: OutboundCartItem, from: number | null) => void
 }
 
 // ── 상품 이미지 (없거나 못 받으면 자리만) ─────────────────────────
@@ -50,22 +53,40 @@ const ProductName: React.FC<{ name: string | null; option: string | null }> = ({
   )
 }
 
-// ── 담는 박스 칩 ──────────────────────────────────────────────────
-const BoxChip: React.FC<{ item: OutboundCartItem; onOpen: () => void }> = ({ item, onOpen }) => {
+// ── 담는 곳 — 박스마다 칩 하나, 남은 수량은 '미배정' ───────────────
+const BoxChips: React.FC<Pick<Props, 'item' | 'onOpenBox' | 'onOpenMove'>> = ({ item, onOpenBox, onOpenMove }) => {
   // 하나도 못 찾은 줄은 담을 것이 없다
   if (item.pick_status === 'NONE') return <span className="mob-chip none">담을 상품 없음</span>
+  if (item.pick_status === null) {
+    return (
+      <button type="button" className="mob-chip pick none" onClick={onOpenBox}>
+        <MobileIcon name="box" size={18} />박스 미정
+      </button>
+    )
+  }
+  const parts = boxPartsOf(item)
+  const isSplit = parts.length > 1
   return (
-    <button type="button" className={`mob-chip pick${item.box_no === null ? ' none' : ''}`} onClick={onOpen}>
-      <MobileIcon name="box" size={item.box_no === null ? 18 : 20} />
-      {item.box_no ?? '박스 미정'}
-    </button>
+    <>
+      {parts.map(({ boxNo, qty }) => (
+        <button
+          type="button" key={boxNo ?? 'unboxed'}
+          className={`mob-chip pick${isSplit ? ' split' : ''}${boxNo === null ? ' unboxed' : ''}`}
+          onClick={() => onOpenMove(item, boxNo)}
+        >
+          {boxNo === null
+            ? `미배정 ${qty}`
+            : <><MobileIcon name="box" size={isSplit ? 17 : 20} />{boxNo}{isSplit && <small>×{qty}</small>}</>}
+        </button>
+      ))}
+    </>
   )
 }
 
 const CARD_CLASS = { FOUND: ' found', SHORT: ' missing', NONE: ' missing' } as const
 
 const MobilePickCard: React.FC<Props> = ({
-  item, position, total, onEdit, onClear, onOpenMemo, onOpenBox,
+  item, position, total, onEdit, onClear, onOpenMemo, onOpenShipNote, onOpenBox, onOpenMove,
 }) => {
   const stateClass = item.pick_status ? CARD_CLASS[item.pick_status] : ''
 
@@ -100,8 +121,15 @@ const MobilePickCard: React.FC<Props> = ({
             <MobileIcon name="pin" size={18} strokeWidth={2.2} />{locationText(item.location)}
           </span>
           <span className="arrow"><MobileIcon name="arrow" size={24} strokeWidth={2.5} /></span>
-          <BoxChip item={item} onOpen={() => onOpenBox(item)} />
+          <div className="mob-dst"><BoxChips item={item} onOpenBox={onOpenBox} onOpenMove={onOpenMove} /></div>
         </div>
+
+        {/* ── 출고요청 (사입 화면에서 적은 글 — 읽기만) ── */}
+        {item.ship_note && (
+          <button type="button" className="mob-ship-note" onClick={() => onOpenShipNote(item)}>
+            <b>🚀 출고요청</b><span className="t">{item.ship_note}</span>
+          </button>
+        )}
 
         <Thumb url={item.img_url} />
 

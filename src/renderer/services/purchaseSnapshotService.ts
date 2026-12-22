@@ -63,7 +63,12 @@ export interface PurchaseSnapshotRow {
   return_qty: number | null
   ship_qty: number | null
   out_qty: number | null
+  /** 📌 사입요청 */
   note: string | null
+  /** 💌 주문요청 */
+  order_note: string | null
+  /** 🚀 출고요청 */
+  ship_note: string | null
 }
 
 /** 이번 전송 정보 */
@@ -194,6 +199,8 @@ export function buildPurchaseSnapshotRows(
         ship_qty: toIntOrNull(item.in_qty),
         out_qty: toIntOrNull(item.out_qty),
         note: item.note,
+        order_note: item.order_note ?? null,
+        ship_note: item.ship_note ?? null,
       }
     })
 }

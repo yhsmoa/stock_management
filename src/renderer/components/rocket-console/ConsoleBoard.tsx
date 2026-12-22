@@ -1,11 +1,11 @@
 /* ================================================================
    로켓그로스 콘솔 — 보드 (단계 1개)
    - 머리: 단계 번호 · 제목 · 붙여넣을 화면
-   - 본문: 요약 → 스크립트 미리보기 + [복사]
+   - 본문: 요약 → [펼치기] 를 눌러야 스크립트 미리보기 (기본 접힘) + [복사]
    - 엑셀이 없으면 안내만, 만들 수 없으면 사유만 보여 준다
    ================================================================ */
 
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import type { ConsoleBoard as ConsoleBoardData } from '../../pages/useRocketConsole'
 
 interface ConsoleBoardProps {
@@ -18,6 +18,10 @@ interface ConsoleBoardProps {
 const ConsoleBoard: React.FC<ConsoleBoardProps> = ({ board, hasExcel, copied, onCopy }) => {
   const { def, script, error, notes } = board
 
+  // ── 스크립트 펼침 — 기본 접힘, 새 엑셀(새 스크립트)이 들어오면 다시 접는다 ──
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => { setExpanded(false) }, [script])
+
   return (
     <section className={`rc-card${hasExcel ? '' : ' rc-card-idle'}`}>
       {/* ── 머리 ── */}
@@ -28,9 +32,18 @@ const ConsoleBoard: React.FC<ConsoleBoardProps> = ({ board, hasExcel, copied, on
           <p className="rc-card-usage">{def.usage}</p>
         </div>
         {script && (
-          <button className="rc-btn rc-btn-primary rc-card-copy" onClick={() => onCopy(board)}>
-            {copied ? '복사됨 ✓' : '복사'}
-          </button>
+          <div className="rc-card-actions">
+            <button
+              className="rc-btn"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+            >
+              {expanded ? '접기 ▲' : '펼치기 ▼'}
+            </button>
+            <button className="rc-btn rc-btn-primary" onClick={() => onCopy(board)}>
+              {copied ? '복사됨 ✓' : '복사'}
+            </button>
+          </div>
         )}
       </header>
 
@@ -44,13 +57,15 @@ const ConsoleBoard: React.FC<ConsoleBoardProps> = ({ board, hasExcel, copied, on
               {notes.map((n) => <li key={n}>{n}</li>)}
             </ul>
           )}
-          <textarea
-            className="rc-script"
-            value={script}
-            readOnly
-            spellCheck={false}
-            onFocus={(e) => e.currentTarget.select()}
-          />
+          {expanded && (
+            <textarea
+              className="rc-script"
+              value={script}
+              readOnly
+              spellCheck={false}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          )}
         </>
       )}
     </section>

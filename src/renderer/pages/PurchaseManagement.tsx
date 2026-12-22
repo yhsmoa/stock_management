@@ -11,10 +11,13 @@ import {
   PAGE_SIZE_OPTIONS,
   INPUT_RESET_OPTIONS,
   makeReturnKey,
+  noteFilterKeyOf,
   type EditableField,
 } from './usePurchaseManagement'
 import type { RgItem, ProductDetailTab } from '../types/purchase'
 import ProductDetailPanel from '../components/purchase/ProductDetailPanel'
+import PurchaseNoteTooltip, { type PurchaseNoteTip } from '../components/purchase/PurchaseNoteTooltip'
+import { PURCHASE_NOTES, visibleNotes } from '../services/purchaseNoteService'
 import OrderModal from '../components/purchase/OrderModal'
 import UploadProgressModal from '../components/UploadProgressModal'
 import PasswordConfirmModal from '../components/common/PasswordConfirmModal'
@@ -72,7 +75,7 @@ const TOOLTIP_FLIP_X = 200
 /** [기타] 필터 키 → 표시명 */
 const ETC_FILTER_LABELS: Record<string, string> = {
   no_barcode: 'NO 바코드',
-  note:       '📌',
+  ...Object.fromEntries(PURCHASE_NOTES.map((d) => [noteFilterKeyOf(d.kind), d.emoji])),
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -163,7 +166,7 @@ const getViewDiffColor = (
 }
 
 // ══════════════════════════════════════════════════════════════════
-// 인라인 편집 입력 — draft 를 지역 상태로 보관
+// 인라인 편집 입력 (숫자) — draft 를 지역 상태로 보관
 //   페이지 상태로 두면 글자마다 표 전체(수천 셀)가 리렌더되어 느려진다.
 //   확정(Enter/blur) 시에만 상위로 값을 올린다.
 // ══════════════════════════════════════════════════════════════════
@@ -171,13 +174,11 @@ const getViewDiffColor = (
 interface CellInputProps {
   /** 편집 시작 시점의 값 */
   initial: string
-  /** 숫자만 허용할지 */
-  numeric?: boolean
   /** 확정 — move: -1 위 행, 1 아래 행, 0 이동 없음 */
   onCommit: (draft: string, move: -1 | 0 | 1) => void
 }
 
-const CellInput: React.FC<CellInputProps> = ({ initial, numeric = false, onCommit }) => {
+const CellInput: React.FC<CellInputProps> = ({ initial, onCommit }) => {
   const [draft, setDraft] = useState(initial)
   // Enter 로 확정한 뒤에는 blur 가 또 확정하지 않도록 잠근다
   const committed = useRef(false)
@@ -186,12 +187,12 @@ const CellInput: React.FC<CellInputProps> = ({ initial, numeric = false, onCommi
     <input
       className="purchase-input-cell"
       type="text"
-      inputMode={numeric ? 'numeric' : undefined}
+      inputMode="numeric"
       autoFocus
       value={draft}
       onFocus={(e) => e.target.select()}
       onChange={(e) => {
-        if (!numeric || e.target.value === '' || /^\d+$/.test(e.target.value)) {
+        if (e.target.value === '' || /^\d+$/.test(e.target.value)) {
           setDraft(e.target.value)
         }
       }}
@@ -225,8 +226,6 @@ interface PurchaseRowProps {
   isDisabled: boolean
   /** 이 행에서 편집 중인 숫자 필드 (없으면 null) */
   editingField: EditableField | null
-  /** 이 행의 노트를 편집 중인지 */
-  isEditingNote: boolean
   renderCell: (col: typeof COLUMNS[number], item: RgItem) => React.ReactNode
   onSelect: (rowId: string, checked: boolean) => void
   onProductClick: (item: RgItem, tab?: ProductDetailTab) => void
@@ -235,15 +234,13 @@ interface PurchaseRowProps {
     itemId: string, field: EditableField,
     currentValue: number | null, draft: string, move: -1 | 0 | 1,
   ) => void
-  onNoteClick: (itemId: string) => void
-  onNoteCommit: (
-    itemId: string, currentValue: string | null, draft: string, move: -1 | 0 | 1,
-  ) => void
+  /** note 칸 hover — 말풍선 (null = 닫기) */
+  onNoteHover: (tip: PurchaseNoteTip | null) => void
 }
 
 const PurchaseRow = React.memo<PurchaseRowProps>(({
-  item, rowId, isSelected, isDisabled, editingField, isEditingNote,
-  renderCell, onSelect, onProductClick, onCellClick, onCellCommit, onNoteClick, onNoteCommit,
+  item, rowId, isSelected, isDisabled, editingField,
+  renderCell, onSelect, onProductClick, onCellClick, onCellCommit, onNoteHover,
 }) => (
   <tr className={isDisabled ? 'purchase-row-disabled' : undefined}>
     <td>
@@ -270,15 +267,7 @@ const PurchaseRow = React.memo<PurchaseRowProps>(({
         content = (
           <CellInput
             initial={current != null ? String(current) : ''}
-            numeric
             onCommit={(draft, move) => onCellCommit(item.id!, field, current, draft, move)}
-          />
-        )
-      } else if (c.editableText && isEditingNote) {
-        content = (
-          <CellInput
-            initial={item.note ?? ''}
-            onCommit={(draft, move) => onNoteCommit(item.id!, item.note ?? null, draft, move)}
           />
         )
       } else {
@@ -299,11 +288,17 @@ const PurchaseRow = React.memo<PurchaseRowProps>(({
                 ? () => onProductClick(item, 'orders')
               : c.editable
                 ? () => { if (editingField !== c.key) onCellClick(item.id!, c.key as EditableField) }
-                : c.editableText
-                  ? () => { if (!isEditingNote) onNoteClick(item.id!) }
+                : c.isNote
+                  ? () => { onNoteHover(null); onProductClick(item) }
                   : undefined
           }
-          style={c.isProduct || opensOrders || c.editable || c.editableText ? { cursor: 'pointer' } : undefined}
+          onMouseEnter={
+            c.isNote && visibleNotes(item).length > 0
+              ? (e) => onNoteHover({ x: e.clientX, y: e.clientY, item })
+              : undefined
+          }
+          onMouseLeave={c.isNote ? () => onNoteHover(null) : undefined}
+          style={c.isProduct || opensOrders || c.editable || c.isNote ? { cursor: 'pointer' } : undefined}
           title={opensOrders ? '주문상황 보기' : undefined}
         >
           {content}
@@ -371,11 +366,7 @@ const PurchaseManagement: React.FC = () => {
     editingCell,
     handleCellClick,
     handleCellBlur,
-    editingNoteId,
-    handleNoteClick,
-    handleNoteBlur,
-    pendingNotes,
-    saveDetailNote,
+    noteActions,
     saveDetailPrice,
     pendingEdits,
     saving,
@@ -427,8 +418,8 @@ const PurchaseManagement: React.FC = () => {
   // ── [라벨] 체크한 행 → 라벨출력 모달 (장수 입력 · 라벨 설정 템플릿으로 인쇄) ──
   const purchaseLabel = usePurchaseLabel(filteredItems, selectedIds)
 
-  // ── 저장되지 않은 변경 (입력/노트) ─────────────────────────────
-  const pendingCount = pendingEdits.size + pendingNotes.size
+  // ── 저장되지 않은 변경 (입력 · 출고 · 반출) ──────────────────────
+  const pendingCount = pendingEdits.size
 
   // ── [처리] › 출고 — '출고' 수량 → 재고 위치 배정 → 출고 카트 ──
   const outbound = useOutboundCart(filteredItems, pendingCount, applyInQtyUpdates)
@@ -445,6 +436,11 @@ const PurchaseManagement: React.FC = () => {
   // ── 조회수(V1~V5) 헤더 hover 툴팁 ───────────────────────────
   //   마우스 위치 기준 왼쪽에 '열 이름 · 날짜' 를 띄운다.
   const [headerTip, setHeaderTip] = useState<{ x: number; y: number; text: string } | null>(null)
+
+  // ── note 칸 말풍선 (페이지에 하나) ──────────────────────────
+  //   목록이 바뀌면 hover 중이던 칸이 사라질 수 있어 닫는다.
+  const [noteTip, setNoteTip] = useState<PurchaseNoteTip | null>(null)
+  useEffect(() => { setNoteTip(null) }, [filteredItems, currentPage])
 
   // ── 테이블 풀스크린 토글 (🔍 버튼) ──────────────────────────
   //   활성 시 .purchase-table-section.fullscreen 으로 viewport 전체 덮음
@@ -464,7 +460,7 @@ const PurchaseManagement: React.FC = () => {
   //   최신 상태를 ref 로 참조해 리스너는 1회만 등록.
   const saveShortcutRef = useRef<() => void>(() => {})
   saveShortcutRef.current = () => {
-    if (!saving && (pendingEdits.size > 0 || pendingNotes.size > 0)) {
+    if (!saving && pendingCount > 0) {
       handleSaveInputs()
     }
   }
@@ -496,17 +492,6 @@ const PurchaseManagement: React.FC = () => {
     const target = list[i + move]
     if (target?.id) handleCellClick(target.id, field)
   }, [handleCellBlur, handleCellClick])
-
-  const handleNoteCommit = useCallback((
-    itemId: string, currentValue: string | null, draft: string, move: -1 | 0 | 1,
-  ) => {
-    handleNoteBlur(itemId, currentValue, draft)
-    if (move === 0) return
-    const list = pageItemsRef.current
-    const i = list.findIndex((p) => p.id === itemId)
-    const target = list[i + move]
-    if (target?.id) handleNoteClick(target.id)
-  }, [handleNoteBlur, handleNoteClick])
 
   //   편집 상태에 의존하지 않는 '표시 전용' 렌더러.
   //   여기서 editingCell 을 참조하면 편집할 때마다 모든 행이 리렌더된다.
@@ -660,9 +645,9 @@ const PurchaseManagement: React.FC = () => {
       }
 
       /* ── 기타 ────────────────────────────���───────────────── */
-      /* ── 노트(메모): 표시 전용 (편집 입력은 PurchaseRow 담당) ── */
+      /* ── 비고 3종: 값이 있는 것만 이모지로 (내용은 말풍선 · 상세 패널) ── */
       case 'note':
-        return <span>{item.note ?? ''}</span>
+        return <span>{visibleNotes(item).map((d) => d.emoji).join('')}</span>
 
       default:
         return ''
@@ -879,7 +864,7 @@ const PurchaseManagement: React.FC = () => {
           type="text"
           placeholder={
             searchMode === 'note'
-              ? '노트(메모) 내용으로 검색 (콤마·여러 줄 붙여넣기로 다중 검색)'
+              ? '비고(주문 · 사입 · 출고요청) 내용으로 검색 (콤마·여러 줄 붙여넣기로 다중 검색)'
               : '상품명, 바코드 또는 ID로 검색 (콤마·여러 줄 붙여넣기로 다중 검색)'
           }
           value={searchValue}
@@ -1077,7 +1062,7 @@ const PurchaseManagement: React.FC = () => {
             </DropdownItem>
           </DropdownMenu>
 
-          {/* ── [기타] NO 바코드 / 📌 노트 ───────────────────── */}
+          {/* ── [기타] NO 바코드 / 비고 💌 📌 🚀 ───────────────────── */}
           <DropdownMenu
             label={`기타${ETC_FILTER_LABELS[activeFilter ?? ''] ? ` · ${ETC_FILTER_LABELS[activeFilter!]}` : ''}`}
             triggerClassName={`purchase-filter-trigger${ETC_FILTER_LABELS[activeFilter ?? ''] ? ' active' : ''}`}
@@ -1089,13 +1074,16 @@ const PurchaseManagement: React.FC = () => {
             >
               NO 바코드
             </DropdownItem>
-            <DropdownItem
-              className={activeFilter === 'note' ? 'active' : ''}
-              onClick={() => handleFilterToggle('note')}
-              title="노트(메모) 데이터가 있는 행"
-            >
-              📌
-            </DropdownItem>
+            {PURCHASE_NOTES.map((d) => (
+              <DropdownItem
+                key={d.kind}
+                className={activeFilter === noteFilterKeyOf(d.kind) ? 'active' : ''}
+                onClick={() => handleFilterToggle(noteFilterKeyOf(d.kind))}
+                title={`${d.label}이 있는 행`}
+              >
+                {d.emoji}
+              </DropdownItem>
+            ))}
           </DropdownMenu>
 
           {/* ── 상태 필터 (활성/비활성/전체) — 기본 '활성'(비활성 숨김) ── */}
@@ -1212,11 +1200,11 @@ const PurchaseManagement: React.FC = () => {
           <button
             className="purchase-btn purchase-save-btn"
             onClick={handleSaveInputs}
-            disabled={saving || (pendingEdits.size === 0 && pendingNotes.size === 0)}
+            disabled={saving || pendingCount === 0}
           >
             {saving
               ? '저장 중...'
-              : `저장${pendingEdits.size + pendingNotes.size > 0 ? ` (${pendingEdits.size + pendingNotes.size})` : ''}`}
+              : `저장${pendingCount > 0 ? ` (${pendingCount})` : ''}`}
           </button>
         </div>
       </div>
@@ -1305,14 +1293,12 @@ const PurchaseManagement: React.FC = () => {
                         editingField={
                           editingCell && editingCell.id === item.id ? editingCell.field : null
                         }
-                        isEditingNote={editingNoteId === item.id}
                         renderCell={renderCell}
                         onSelect={handleSelectRow}
                         onProductClick={handleProductClick}
                         onCellClick={handleCellClick}
                         onCellCommit={handleCellCommit}
-                        onNoteClick={handleNoteClick}
-                        onNoteCommit={handleNoteCommit}
+                        onNoteHover={setNoteTip}
                       />
                     ))
                   )}
@@ -1385,6 +1371,9 @@ const PurchaseManagement: React.FC = () => {
         </div>
       )}
 
+      {/* ── note 칸 말풍선 ─────────────────────────────────── */}
+      {noteTip && <PurchaseNoteTooltip tip={noteTip} />}
+
       {/* ── 상품 상세 슬라이드 패널 ────────────────────────── */}
       <ProductDetailPanel
         isOpen={detailPanelOpen}
@@ -1392,7 +1381,7 @@ const PurchaseManagement: React.FC = () => {
         item={detailItem}
         initialTab={detailTab}
         itemWinner={detailItem ? getItemData(detailItem)?.item_winner : undefined}
-        onSaveNote={(note) => { if (detailItem?.id) saveDetailNote(detailItem.id, note) }}
+        noteActions={noteActions}
         onPriceChanged={(price) => { if (detailItem?.id) saveDetailPrice(detailItem.id, price) }}
       />
 

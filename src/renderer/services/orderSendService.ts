@@ -12,6 +12,7 @@
 import { orderSupabase, isOrderSupabaseConfigured } from './orderSupabase'
 import type { PersonalOrderRow } from './personalOrderService'
 import type { RgItem } from '../types/purchase'
+import { noteTextOf } from './purchaseNoteService'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 const INSERT_CHUNK = 1000
@@ -245,6 +246,7 @@ export async function sendPersonalOrdersPre(
  *   cart_id          ← ft_carts INSERT 반환
  *   cart_name        ← 호출 인자 (사용자 입력)
  *   shipment_type    ← 'COUPANG'
+ *   req_note         ← 💌 주문요청 (주문 프로젝트의 '요청사항' 열, 비면 null)
  *   cart_seq         ← 1-based 순번
  *   그 외 컬럼       ← null (purchase-agent 카트 UI 에서 채움)
  */
@@ -274,6 +276,7 @@ export async function sendPurchaseOrdersPre(
     cart_id: cartId,
     cart_name: trimmedName,
     shipment_type: 'COUPANG' as const,
+    req_note: noteTextOf(r, 'order'),
     cart_seq: startSeq + idx,
   }))
 

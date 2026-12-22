@@ -1,5 +1,7 @@
 import React from 'react'
 import type { OutboundCartItem, OutboundStockShortage } from '../../types/outboundCart'
+import type { BoxView, BoxViewRow } from '../../services/shipmentCartBoxRules'
+import { unboxedQtyOf } from '../../services/outboundCartRules'
 import { theme } from '../../styles/theme'
 
 /* ================================================================
@@ -7,26 +9,38 @@ import { theme } from '../../styles/theme'
    ================================================================ */
 
 interface OutboundCartTableProps {
-  items: OutboundCartItem[]
+  /** 보는 범위(전체 · 미배정 · 박스)의 줄과 그 수량 */
+  rows: BoxViewRow[]
+  view: BoxView
   /** 지금 차감하면 재고가 모자란 줄 (줄 id → 부족 내용) */
   shortages: ReadonlyMap<string, OutboundStockShortage>
-  /** 차감 전 카트에서만 준다 — 없으면 삭제 열을 그리지 않는다 */
-  onDelete?: (item: OutboundCartItem) => void
-  /** 다른 작업 중이면 삭제를 잠근다 */
-  deleteDisabled?: boolean
+  /** 차감 전 카트에서만 준다 — 없으면 보기만 (선택 · 박스 배정 · 삭제가 없다) */
+  actions?: OutboundCartTableActions
+}
+
+export interface OutboundCartTableActions {
+  /** 다른 작업 중이면 모두 잠근다 */
+  disabled: boolean
+  checkedIds: ReadonlySet<string>
+  /** 보이는 줄이 모두 체크돼 있는가 */
+  allChecked: boolean
+  onToggle: (itemId: string) => void
+  onToggleAll: () => void
+  onEditBoxes: (item: OutboundCartItem) => void
+  onDelete: (item: OutboundCartItem) => void
 }
 
 // ── 열 정의 ─────────────────────────────────────────────────────────
 const COLUMNS = [
   { key: 'barcode',  label: '바코드',     width: '12%', align: 'left' },
-  { key: 'itemName', label: '상품명',     width: '22%', align: 'left' },
+  { key: 'itemName', label: '상품명',     width: '20%', align: 'left' },
   { key: 'option',   label: '옵션명',     width: '14%', align: 'left' },
   { key: 'allocQty', label: '요청개수',   width: '7%',  align: 'center' },
   { key: 'size',     label: '쿠팡사이즈', width: '8%',  align: 'left' },
   { key: 'location', label: '위치',       width: '10%', align: 'left' },
   { key: 'qty',      label: '개수',       width: '6%',  align: 'center' },
-  { key: 'status',   label: '처리',       width: '13%', align: 'left' },
-  { key: 'boxNo',    label: '출고박스',   width: '7%',  align: 'center' },
+  { key: 'status',   label: '처리',       width: '12%', align: 'left' },
+  { key: 'boxes',    label: '출고박스',   width: '10%', align: 'left' },
 ] as const
 
 // ── 스타일 ──────────────────────────────────────────────────────────
@@ -110,11 +124,75 @@ const ShortageMark: React.FC<{ shortage: OutboundStockShortage }> = ({ shortage 
 )
 
 // ══════════════════════════════════════════════════════════════════
+// 출고박스 · 글
+// ══════════════════════════════════════════════════════════════════
+
+/** 박스 배분 — `1 ×2 · 2 ×1` + 남은 수량. 차감 전이고 찾은 수량이 있으면 눌러서 바꾼다 */
+const BoxesCell: React.FC<{ item: OutboundCartItem; onEdit?: () => void; disabled?: boolean }> = ({
+  item, onEdit, disabled,
+}) => {
+  const unboxedQty = unboxedQtyOf(item)
+  const text = (
+    <>
+      {item.boxes.map((box, index) => (
+        <React.Fragment key={box.box_no}>
+          {index > 0 && ' · '}
+          <span style={{ whiteSpace: 'nowrap' }}>{box.box_no} ×{box.qty}</span>
+        </React.Fragment>
+      ))}
+      {unboxedQty > 0 && (
+        <span style={{ marginLeft: item.boxes.length > 0 ? '6px' : 0, fontSize: theme.fontSize.xs, fontWeight: 700, color: theme.colors.warning, whiteSpace: 'nowrap' }}>
+          미배정 {unboxedQty}
+        </span>
+      )}
+    </>
+  )
+  if (!onEdit || (item.picked_qty ?? 0) === 0) return text
+  return (
+    <button
+      type="button"
+      onClick={onEdit}
+      disabled={disabled}
+      title="박스 배정 바꾸기"
+      style={{
+        padding: '4px 8px',
+        border: `1px solid ${theme.colors.border}`,
+        borderRadius: theme.radius.sm,
+        backgroundColor: theme.colors.bgCard,
+        font: 'inherit',
+        color: 'inherit',
+        textAlign: 'left',
+        cursor: disabled ? 'not-allowed' : 'pointer',
+      }}
+    >
+      {text}
+    </button>
+  )
+}
+
+/** 상품명 아래 글 — 🚀 출고요청(사입 화면) · 📝 메모(창고) */
+const ItemNote: React.FC<{ mark: string; label: string; text: string; color: string }> = ({ mark, label, text, color }) => (
+  <div title={label} style={{ marginTop: '2px', fontSize: theme.fontSize.xs, color }}>{mark} {text}</div>
+)
+
+/** '개수' 열의 이름 — 보는 범위의 수량 */
+const qtyLabelOf = (view: BoxView): string => {
+  if (view === 'all') return '개수'
+  return view === 'unboxed' ? '미배정' : `📦${view} 개수`
+}
+
+function emptyTextOf(view: BoxView): string {
+  return view === 'all'
+    ? '이 카트에 줄이 없습니다. 사입 화면 [처리] › 출고 로 담아 주세요.'
+    : '이 박스에 담긴 상품이 없습니다.'
+}
+
+// ══════════════════════════════════════════════════════════════════
 // 표
 // ══════════════════════════════════════════════════════════════════
 
 const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
-  items, shortages, onDelete, deleteDisabled,
+  rows, view, shortages, actions,
 }) => (
   <div style={theme.table.container}>
     <div style={{ overflowX: 'auto' }}>
@@ -122,31 +200,54 @@ const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
         {/* ── 테이블 헤더 ──────────────────────────────────────── */}
         <thead style={theme.table.thead}>
           <tr>
+            {actions && (
+              <th style={{ ...theme.table.th, width: '36px' }}>
+                <input
+                  type="checkbox"
+                  aria-label="보이는 줄 모두 선택"
+                  checked={actions.allChecked}
+                  onChange={actions.onToggleAll}
+                  disabled={actions.disabled || rows.length === 0}
+                />
+              </th>
+            )}
             {COLUMNS.map((column) => (
               <th key={column.key} style={{ ...theme.table.th, width: column.width, textAlign: column.align }}>
-                {column.label}
+                {column.key === 'qty' ? qtyLabelOf(view) : column.label}
               </th>
             ))}
-            {onDelete && <th style={theme.table.th} aria-label="삭제" />}
+            {actions && <th style={theme.table.th} aria-label="삭제" />}
           </tr>
         </thead>
 
         {/* ── 테이블 바디 ──────────────────────────────────────── */}
         <tbody style={{ backgroundColor: theme.colors.bgCard }}>
-          {items.map((item) => {
+          {rows.map(({ item, qty }) => {
             const shortage = shortages.get(item.id)
             return (
               <tr
                 key={item.id}
                 style={shortage ? { ...theme.table.tr, backgroundColor: theme.colors.dangerLight } : theme.table.tr}
               >
+                {actions && (
+                  <td style={theme.table.td}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${item.barcode} 선택`}
+                      checked={actions.checkedIds.has(item.id)}
+                      onChange={() => actions.onToggle(item.id)}
+                      disabled={actions.disabled}
+                    />
+                  </td>
+                )}
                 <td style={theme.table.td}>{item.barcode}</td>
                 <td style={theme.table.td}>
                   {item.item_name || '-'}
+                  {item.ship_note && (
+                    <ItemNote mark="🚀" label="출고요청 (사입 화면)" text={item.ship_note} color={theme.colors.primaryHover} />
+                  )}
                   {item.memo && (
-                    <div style={{ marginTop: '2px', fontSize: theme.fontSize.xs, color: theme.colors.textSecondary }}>
-                      📝 {item.memo}
-                    </div>
+                    <ItemNote mark="📝" label="창고 메모 (모바일)" text={item.memo} color={theme.colors.textSecondary} />
                   )}
                 </td>
                 <td style={theme.table.td}>{item.option_name || '-'}</td>
@@ -156,18 +257,24 @@ const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
                   {item.location || '(위치없음)'}
                   {shortage && <ShortageMark shortage={shortage} />}
                 </td>
-                {/* 개수 — 찾은 수량 (대기면 빈칸). 차감 수량은 처리 칸에 */}
+                {/* 개수 — 전체는 찾은 수량(대기면 빈칸), 박스 · 미배정은 그 수량. 차감 수량은 처리 칸에 */}
                 <td style={{ ...tdCenter, fontWeight: 600 }}>
-                  {item.picked_qty}
+                  {qty}
                 </td>
                 <td style={theme.table.td}><StatusCell item={item} /></td>
-                <td style={tdCenter}>{item.box_no}</td>
-                {onDelete && (
+                <td style={theme.table.td}>
+                  <BoxesCell
+                    item={item}
+                    onEdit={actions && (() => actions.onEditBoxes(item))}
+                    disabled={actions?.disabled}
+                  />
+                </td>
+                {actions && (
                   <td style={tdCenter}>
                     <button
                       type="button"
-                      onClick={() => onDelete(item)}
-                      disabled={deleteDisabled}
+                      onClick={() => actions.onDelete(item)}
+                      disabled={actions.disabled}
                       title="이 줄 삭제"
                       aria-label="이 줄 삭제"
                       style={{
@@ -176,8 +283,8 @@ const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
                         color: theme.colors.danger,
                         fontSize: theme.fontSize.xl,
                         lineHeight: 1,
-                        cursor: deleteDisabled ? 'not-allowed' : 'pointer',
-                        opacity: deleteDisabled ? 0.4 : 1,
+                        cursor: actions.disabled ? 'not-allowed' : 'pointer',
+                        opacity: actions.disabled ? 0.4 : 1,
                       }}
                     >
                       ×
@@ -187,13 +294,13 @@ const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
               </tr>
             )
           })}
-          {items.length === 0 && (
+          {rows.length === 0 && (
             <tr>
               <td
-                colSpan={COLUMNS.length + (onDelete ? 1 : 0)}
+                colSpan={COLUMNS.length + (actions ? 2 : 0)}
                 style={{ padding: '40px', textAlign: 'center', color: theme.colors.textSecondary, fontSize: theme.fontSize.lg }}
               >
-                이 카트에 줄이 없습니다. 사입 화면 [처리] › 출고 로 담아 주세요.
+                {emptyTextOf(view)}
               </td>
             </tr>
           )}

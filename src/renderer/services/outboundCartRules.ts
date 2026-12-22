@@ -12,8 +12,10 @@ import type {
   OutboundAllocationLine,
   OutboundAllocationPlan,
   OutboundCart,
+  OutboundCartItem,
   OutboundCartLineInput,
   OutboundExcludedRow,
+  OutboundItemBox,
   OutboundPickStatus,
   OutboundQtyLine,
   OutboundRequest,
@@ -23,6 +25,9 @@ import type {
   OutboundStockShortage,
 } from '../types/outboundCart'
 import { stockKeyOf } from './stockImportService'
+
+/** 서로 다른 출고요청을 잇는 글자 — si_outbound_cart_add 와 같다 */
+const SHIP_NOTE_SEPARATOR = ' / '
 
 // ══════════════════════════════════════════════════════════════════
 // 줄의 수량 · 상태
@@ -50,6 +55,46 @@ export function pickStatusOf(pickedQty: number | null, allocQty: number): Outbou
   }
   if (pickedQty === allocQty) return 'FOUND'
   return pickedQty === 0 ? 'NONE' : 'SHORT'
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 박스 배분 (한 줄의 찾은 수량을 여러 박스에 나눠 담는다)
+// ══════════════════════════════════════════════════════════════════
+
+/** 박스에 담은 수량 합 */
+export const boxedQtyOf = (item: Pick<OutboundCartItem, 'boxes'>): number =>
+  item.boxes.reduce((sum, box) => sum + box.qty, 0)
+
+/** 미배정 수량 = 찾은 수량 − 박스 수량 합 (0 이상) */
+export const unboxedQtyOf = (item: Pick<OutboundCartItem, 'picked_qty' | 'boxes'>): number =>
+  Math.max((item.picked_qty ?? 0) - boxedQtyOf(item), 0)
+
+/**
+ * 수량을 옮긴 뒤 이 줄의 새 배분 전체 (box_no 오름차순, 0개인 박스는 뺀다).
+ *   fromBox null = 미배정에서 · toBox null = 박스에서 빼서 미배정으로. 같은 곳으로 옮기면 그대로다.
+ *   qty 가 1 이상의 정수가 아니거나 옮길 수 있는 수량을 넘으면 RangeError.
+ */
+export function planBoxMove(
+  item: Pick<OutboundCartItem, 'picked_qty' | 'boxes'>,
+  fromBox: number | null,
+  toBox: number | null,
+  qty: number,
+): OutboundItemBox[] {
+  if (toBox !== null && (!Number.isInteger(toBox) || toBox < 1)) {
+    throw new RangeError('박스 번호는 1 이상의 정수여야 합니다')
+  }
+  const qtyByBox = new Map(item.boxes.map((box) => [box.box_no, box.qty]))
+  const movable = fromBox === null ? unboxedQtyOf(item) : qtyByBox.get(fromBox) ?? 0
+  if (!Number.isInteger(qty) || qty < 1 || qty > movable) {
+    throw new RangeError(`옮길 수 있는 수량은 ${movable}개까지입니다 (입력 ${qty})`)
+  }
+
+  if (fromBox !== null) qtyByBox.set(fromBox, movable - qty)
+  if (toBox !== null) qtyByBox.set(toBox, (qtyByBox.get(toBox) ?? 0) + qty)
+  return [...qtyByBox]
+    .filter(([, boxQty]) => boxQty > 0)
+    .map(([box_no, boxQty]) => ({ box_no, qty: boxQty }))
+    .sort((a, b) => a.box_no - b.box_no)
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -84,6 +129,14 @@ export function findStockShortages(
 // ══════════════════════════════════════════════════════════════════
 // 출고 요청 모으기 (사입 화면 행 → 바코드 묶음)
 // ══════════════════════════════════════════════════════════════════
+
+/** 출고요청 잇기 — 빈 글 · 이미 있는 글은 더하지 않는다 */
+function joinShipNote(current: string | null, note: string | null | undefined): string | null {
+  const added = (note ?? '').trim()
+  if (!added) return current
+  if (!current) return added
+  return current.split(SHIP_NOTE_SEPARATOR).includes(added) ? current : current + SHIP_NOTE_SEPARATOR + added
+}
 
 /** 출고 수량이 있는 행인가 (화면 '출고' 열 = in_qty) */
 export const hasOutboundQty = (item: RgItem): boolean => (item.in_qty ?? 0) > 0
@@ -121,6 +174,7 @@ export function collectOutboundRequests(
     if (found) {
       found.qty += qty
       found.sources.push({ rgItemId: item.id, qty })
+      found.shipNote = joinShipNote(found.shipNote, item.ship_note)
       continue
     }
     byBarcode.set(barcode, {
@@ -132,6 +186,7 @@ export function collectOutboundRequests(
       imgUrl: item.img_url,
       vendorItemId: item.vendor_item_id,
       coupangShipmentSize: item.vendor_item_id ? sizeByOptionId.get(item.vendor_item_id) ?? null : null,
+      shipNote: joinShipNote(null, item.ship_note),
     })
   }
 
@@ -220,6 +275,7 @@ export function buildCartLines(plan: OutboundAllocationPlan): OutboundCartLineIn
       img_url: request.imgUrl,
       vendor_item_id: request.vendorItemId,
       coupang_shipment_size: request.coupangShipmentSize,
+      ship_note: request.shipNote,
     })))
     .sort((a, b) => compareLocation(a.location, b.location) || compareLocation(a.barcode, b.barcode))
 }

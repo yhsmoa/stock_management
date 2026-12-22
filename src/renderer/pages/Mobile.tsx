@@ -6,30 +6,47 @@
 
 import React from 'react'
 import './Mobile.css'
+import BoxMoveSheet from '../components/mobile/BoxMoveSheet'
 import BoxSheet from '../components/mobile/BoxSheet'
 import MemoSheet from '../components/mobile/MemoSheet'
 import MobileCartList from '../components/mobile/MobileCartList'
 import MobileDeck from '../components/mobile/MobileDeck'
 import MobileHome from '../components/mobile/MobileHome'
+import ShipNoteSheet from '../components/mobile/ShipNoteSheet'
 import ShortQtySheet from '../components/mobile/ShortQtySheet'
+import { boxPartsOf } from '../services/mobileOutboundRules'
 import { useMobileOutbound, type MobileOutbound } from './useMobileOutbound'
 
 // ── 열려 있는 시트 (가리키던 줄이 없어졌으면 그리지 않는다) ────────
 const ActiveSheet: React.FC<{ outbound: MobileOutbound }> = ({ outbound }) => {
-  const { sheet, items, closeSheet, showToast, saving, currentBox } = outbound
+  const { sheet, items, closeSheet, showToast, saving, currentBox, boxContents } = outbound
   if (!sheet) return null
-  const item = items.find((row) => row.id === sheet.itemId) ?? null
 
   if (sheet.kind === 'box') {
-    if (sheet.itemId !== null && !item) return null
     return (
       <BoxSheet
-        items={items} item={item} currentBox={currentBox} onClose={closeSheet}
-        onPickCurrent={outbound.chooseCurrentBox} onPickItem={outbound.changeItemBox}
+        contents={boxContents} currentBox={currentBox} saving={saving} onClose={closeSheet}
+        onPick={outbound.chooseCurrentBox} onCreate={() => void outbound.createBox()}
       />
     )
   }
+
+  const item = items.find((row) => row.id === sheet.itemId)
   if (!item) return null
+  if (sheet.kind === 'move') {
+    // 다시 읽은 뒤 그 박스에 담긴 것이 없어졌으면 옮길 것이 없다
+    const part = boxPartsOf(item).find(({ boxNo }) => boxNo === sheet.from)
+    if (!part) return null
+    return (
+      <BoxMoveSheet
+        key={`${item.id}:${sheet.from}:${part.qty}`}
+        item={item} from={sheet.from} max={part.qty} contents={boxContents} currentBox={currentBox}
+        onClose={closeSheet} onReject={showToast}
+        onMove={(target, qty) => outbound.moveBoxQty(item, sheet.from, target, qty)}
+      />
+    )
+  }
+  if (sheet.kind === 'shipNote') return <ShipNoteSheet item={item} onClose={closeSheet} />
   if (sheet.kind === 'short') {
     return (
       <ShortQtySheet

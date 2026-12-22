@@ -186,36 +186,56 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **상세 패널 [주문상황] 탭 (2026-11-17)**: 상세 패널(`ProductDetailPanel`)이 [상품 상세] · [주문상황] 두 탭이다. 상품정보 칸은 상세 탭, 값이 있는 '주문' 열 칸은 주문상황 탭으로 연다(열 정의 `opensOrderStatus`). 주문상황은 주문 DB 에서 그 행의 `barcode`(DB 값 — '주문' 열과 같은 키)로 `ft_order_items` 대표행(set_seq 1/null)과 입고 · 취소 · 포장 · 출고 기록을 읽어 줄마다 단계(입고 대기 › 일부 입고 › 입고완료 › 포장완료 › 출고완료 / 취소)를 보여 준다 — `services/productOrderStatusService.ts`(`deriveOrderLineStage` 순수 함수) · `components/purchase/useProductOrderStatus.ts` · `ProductOrderStatusTab.tsx`. 정의는 `fetchOrderDelta` 와 같다(취소 = CANCEL+RETURN, 출고 = PACKED 중 shipment_id 배정). 탭의 '들어올 수량'은 모든 유형 · 출고일 미체크 기준이라 [주문] 조건을 고른 '주문' 열과 다를 수 있다. 탭이 처음 보일 때만 받고, 패널을 닫으면 버린다.
 - **API 로 엑셀을 대체하지 않은 이유**: 로켓창고 재고 API·로켓그로스 주문 API 는 분당 50회 제한에 페이지 크기가 문서에 없다. 재고 API 는 주문가능수량·30일 판매수량만 주고(7일·아이템위너·입고예정·보관료·재고기간·반품 없음), 주문 API 는 판매자배송을 주지 않아 재고 SKU·기간판매량 엑셀이 계속 필요하다.
 
+### 사입관리 — 비고 3종 (2026-12-22)
+비고가 셋이다: 💌 **주문요청** `order_note` · 📌 **사입요청** `note`(원래 있던 비고) · 🚀 **출고요청** `ship_note`. 종류 → (칼럼 · 이모지 · 이름) 표는 `services/purchaseNoteService.ts` 의 `PURCHASE_NOTES` 한 곳(배열 순서 = 화면 순서). 칼럼 정의는 `docs/sql/2026-12-22_outbound_boxes_and_notes.sql` ①.
+- **구조**: 규칙(순수 함수) + DB `services/purchaseNoteService.ts` · 저장 흐름 `components/purchase/usePurchaseNotes.ts` · 상세 패널 입력 `PurchaseNoteFields.tsx` · 표 말풍선 `PurchaseNoteTooltip.tsx`.
+- **표**: note 열은 값이 있는 비고의 이모지만. 마우스를 올리면 왼쪽에 내용(말풍선 상태는 페이지에 하나 — 행 메모이제이션), 누르면 상세 패널. 표 안에서 글을 치는 편집은 **없앴다** — 비고는 상세 패널에서 포커스를 벗어날 때 바로 저장되고, [저장] · 미저장 건수는 숫자(입력 · 출고 · 반출)만 다룬다.
+- **'상품 전체'** (`*_shared`): 같은 등록상품(`seller_product_id`)의 **모든 옵션 행에 같은 글과 표시**를 쓴다(한 문장). 읽는 쪽은 그 행의 칼럼만 보면 된다. 공유 중인 글을 고치면 모든 옵션이 바뀌고, 비우면 공유도 꺼진다. 체크를 끄면 표시만 꺼지고 글은 옵션마다 남는다. 공유 여부 · 충돌은 화면 값이 아니라 저장 직전에 DB 를 읽어 판단한다.
+- **충돌**: 켤 때 다른 옵션에 비어 있지 않은 다른 글(앞뒤 공백 무시)이 있으면 적용하지 않고 알린다. 비활성 옵션도 센다.
+- **저장 순서**: 한 번에 하나씩. 글은 화면을 먼저 바꾸고, 같은 비고의 저장이 모두 끝나면 DB 에 확인된 값으로 맞춘다(실패하면 되돌아간다).
+- **새 옵션**: [리셋] · [업데이트] 로 들어온 새 행에는 `syncRgItemsFromList` STEP 4-2(`fillSharedNotesForNewOptions`)가 그 상품의 공유 비고를 채운다 — 빈 행만, 실패해도 동기화는 끝난다(알림에 한 줄).
+- **이어지는 곳**: 주문요청 → 장바구니 전송 때 `ft_cart_items.req_note`(요청사항, `sendPurchaseOrdersPre`). 출고요청 → 출고 카트 줄의 `ship_note`. [기타] 필터는 종류별 셋, 노트검색은 셋 중 하나라도 걸리면 일치.
+
 ### 사입관리 — 학습용 스냅샷 (2026-12-22)
 [처리] › 주문 › 장바구니로 보내기 **직전**의 사입 화면 값을 `si_purchase_training_snapshots` 에 남긴다("이런 숫자일 때 몇 개를 주문했다" — 나중에 학습용). 칼럼 · 규칙의 단일 기준은 `docs/sql/2026-12-22_si_purchase_training_snapshots.sql`.
 - **구조**: `services/purchaseSnapshotService.ts`(`buildPurchaseSnapshotRows` 순수 함수 · 저장 · 전송 기록 · 삭제), 흐름은 `usePurchaseManagement.handleConfirmOrderSend`.
 - **담는 행**: 전송 1회 = `snapshot_id` 하나. 보내는 행(`is_ordered=true`) + 같은 등록상품의 나머지 옵션 전부(`false`, 화면 필터와 무관). 등록상품 ID 가 빈 행은 그 행만. 스냅샷과 전송은 같은 `targets` 배열을 쓴다.
 - **순서**: ① 스냅샷 저장(`cart_sent=false`, 500건씩 — 중간 실패면 넣은 행을 지움). 실패하면 **장바구니로 보내지 않는다** ② 전송 ③ 성공 → `cart_sent=true` · `cart_id` · `cart_name`(이 기록이 실패해도 전송은 끝난 것 — 알림에 한 줄) / 전송 실패 → 스냅샷 삭제. 뒷정리까지 실패하면 `false` 인 행이 남으므로 **학습에는 `cart_sent=true` 만** 쓴다.
-- **값은 `renderCell` 과 같은 출처**다 — 사입관리의 열 계산을 바꾸면 `buildPurchaseSnapshotRows` 도 같이 고친다. 화면은 0 과 없음을 모두 빈칸으로 그리지만 스냅샷은 자료 없음 = null, 0 = 0. 창고 · 개인 · 기간 자료는 조회에 실패해도 화면이 뜨므로 그때는 null 로 남는다. 저장하지 않은 편집값도 화면에 보이는 그대로 들어간다.
+- **값은 `renderCell` 과 같은 출처**다 — 사입관리의 열 계산을 바꾸면 `buildPurchaseSnapshotRows` 도 같이 고친다. 화면은 0 과 없음을 모두 빈칸으로 그리지만 스냅샷은 자료 없음 = null, 0 = 0. 창고 · 개인 · 기간 자료는 조회에 실패해도 화면이 뜨므로 그때는 null 로 남는다. 저장하지 않은 편집값도 화면에 보이는 그대로 들어간다. 비고는 `note`(사입요청) · `order_note` · `ship_note` 셋 다 남긴다.
 
 ### 출고 카트 (2026-12-22)
-사입관리의 '출고'(`si_rg_items.in_qty`) 수량을 재고 위치에 배정해 카트에 담고, 창고에서 찾은 뒤 재고를 차감한다. 표 `si_outbound_carts` · `si_outbound_cart_items`(한 줄 = 바코드 × 위치), 함수 `si_outbound_cart_add` · `si_outbound_cart_deduct`. 규칙의 단일 기준은 `docs/sql/2026-12-22_si_outbound_carts.sql`.
+사입관리의 '출고'(`si_rg_items.in_qty`) 수량을 재고 위치에 배정해 카트에 담고, 창고에서 찾은 뒤 재고를 차감한다. 표 `si_outbound_carts` · `si_outbound_cart_items`(한 줄 = 바코드 × 위치), 함수 `si_outbound_cart_add` · `si_outbound_cart_deduct`. 규칙의 단일 기준은 `docs/sql/2026-12-22_si_outbound_carts.sql` · 박스와 출고요청은 `docs/sql/2026-12-22_outbound_boxes_and_notes.sql`(이 SQL 을 먼저 실행해야 새 화면이 카트의 줄을 읽는다).
 - **구조**: 타입 `types/outboundCart.ts` · 규칙(순수 함수) `services/outboundCartRules.ts` · DB `services/outboundCartService.ts`(출고리스트 · 모바일 화면도 이것을 쓴다) · 사입 화면 `components/purchase/useOutboundCart.ts` + `OutboundAllocModal.tsx`.
-- **사입 화면 흐름**: [처리] › 출고 → 재고 · 예약 · OPEN 카트를 새로 읽어 배정 → 큰 모달에서 위치별 배정 확인 → 카트 선택(기존 OPEN / NEW) → [저장]. 대상은 [장바구니] 처럼 지금 필터된 행 중 출고 > 0. 저장 안 한 편집(입력 · 노트)이 있으면 시작하지 않는다 — DB 함수가 `in_qty` 를 직접 고치기 때문이다.
+- **사입 화면 흐름**: [처리] › 출고 → 재고 · 예약 · OPEN 카트를 새로 읽어 배정 → 큰 모달에서 위치별 배정 확인 → 카트 선택(기존 OPEN / NEW) → [저장]. 대상은 [장바구니] 처럼 지금 필터된 행 중 출고 > 0. 저장 안 한 숫자 편집이 있으면 시작하지 않는다 — DB 함수가 `in_qty` 를 직접 고치기 때문이다.
 - **배정 규칙**: 같은 바코드의 행은 한 요청으로 합치고, `재고 − 예약` 을 위치 순(숫자 크기대로)으로 채운다. 바코드 없는 행은 제외. 부족 · 제외가 있으면 확인 체크를 해야 저장된다. 배정된 만큼만 `in_qty` 에서 빠지고(전부면 null) 부족분은 '출고' 칸에 남는다 — 화면은 `applyInQtyUpdates` 로 같은 값을 쓴다.
 - **예약 = 차감 수량 = 배정 수량 그대로**(`reservedQtyOf` · `deductQtyOf` = `alloc_qty`): 찾음 · 부족 · 없음 · 찾은 수량 · 박스는 기록일 뿐 수량을 바꾸지 않는다. 처음에는 부족 = 찾은 수량 · 없음 = 0 이었고, 2026-12-22 사용자 결정으로 바꿨다 — 배정했는데 못 찾은 상품은 그 위치에 없는 것이므로 재고에서도 빠져야 한다. SQL 두 함수와 같은 식이라 한쪽만 고치지 않는다. 카트에 담아도 `si_stocks` 는 줄지 않으므로 사입관리 '창고' 열은 예약을 빼지 않은 값이다.
 - **DB 가 다시 확인한다**: 저장할 때 줄마다 `재고 − 예약` 을 다시 보고, 그사이 바뀌었으면 전체를 거절한다 → 모달의 [다시 배정]. 차감도 한 트랜잭션 · 한 번만. 재고 이동 · 담기 · 차감은 같은 계정에서 한 번에 하나씩 돈다.
-- **오류 구분** (`services/outboundCartErrors.ts` — 문구가 아니라 클래스로 가른다): `OutboundCartChangedError` = 줄 · 카트가 그사이 바뀌어 고치지 못함(다시 읽기), `OutboundCartUnknownResultError` = 담기 · 차감의 응답을 못 받음(반영됐을 수 있어 **그대로 다시 보내지 않는다** — 모달도 저장을 막는다), `OutboundCartNetworkError` = 조회 · 줄 고치기가 서버에 닿지 못함(같은 값으로 다시 보내도 된다 — 모바일이 재시도에 쓴다), 그 밖의 Error 는 DB 가 거절한 것이라 바뀐 것이 없다.
+- **출고박스 = 줄 × 박스 수량**: `si_outbound_cart_boxes`(카트의 박스 — 빈 박스도 있다) · `si_outbound_cart_item_boxes`(줄이 그 박스에 담긴 수량). 한 줄을 여러 박스에 나눠 담을 수 있고 합 ≤ 찾은 수량(`picked_qty`), 남는 만큼은 '미배정'. 대기 · 없음 줄에는 박스 수량이 없다. 화면의 줄은 `OutboundCartItem.boxes`(번호 순, 조회 때 FK 임베드로 같이 읽는다). 옛 칼럼 `si_outbound_cart_items.box_no` 는 곧 지우므로 읽지도 쓰지도 않는다(줄 칼럼을 `ITEM_COLUMNS` 로 하나씩 적는 이유).
+  - 쓰기는 DB 함수만: `markOutboundCartItem`(`_mark` — 처리 + 박스: 늘어난 수량은 지금 박스에, 줄면 번호가 큰 박스부터) · `setOutboundCartItemBoxes`(`_boxes_set` — 줄들의 새 배분 **전체**, 전부 되거나 하나도 안 됨) · `createOutboundCartBox` · `deleteOutboundCartBox`(빈 박스만). 차감 뒤에는 모두 거절. DB 의 '그사이 바뀜' 은 SQLSTATE `SI001` → `OutboundCartChangedError`.
+  - 수량 옮기기 계산은 `outboundCartRules.planBoxMove` 하나(미배정 = null). `boxedQtyOf` · `unboxedQtyOf` 도 여기.
+- **출고요청 🚀** (`ship_note`): 사입 화면 행의 글을 카트에 담을 때 줄에 복사한다(같은 바코드로 묶인 행의 글이 다르면 중복 없이 ' / '). 담은 뒤 사입 화면에서 고쳐도 카트의 줄은 바뀌지 않는다. `memo` 📝 는 창고(모바일)에서 적는 메모로 서로 다른 칼럼이다.
+- **오류 구분** (`services/outboundCartErrors.ts` — 문구가 아니라 클래스로 가른다): `OutboundCartChangedError` = 줄 · 카트가 그사이 바뀌어 고치지 못함(다시 읽기), `OutboundCartUnknownResultError` = 담기 · 차감 · 박스 바꾸기의 응답을 못 받음(반영됐을 수 있어 **그대로 다시 보내지 않는다** — 모달도 저장을 막는다), `OutboundCartNetworkError` = 조회 · 줄 처리(`_mark`) · 메모가 서버에 닿지 못함(같은 값으로 다시 보내도 된다 — 모바일이 재시도에 쓴다), 그 밖의 Error 는 DB 가 거절한 것이라 바뀐 것이 없다.
 - **출고리스트 화면** (`/shipment-list`): [리스트 추가] 왼쪽 드롭다운 = '직접 리스트'(기본 — `si_shipment_list` + `si_shipment_scan` 스캔 3단계, 예전 그대로) + 이 계정의 카트 전부(최신순 · 처리 n/줄 m · 차감 완료). 상태 · 동작 `pages/useShipmentCart.ts`, 드롭다운 · 안내 줄 · 요약 `components/shipment/OutboundCartBoard.tsx`, 표 `OutboundCartTable.tsx`.
   - **직접 리스트와는 서로 다른 데이터다** — 카트를 고르면 스캔 3단계를 숨기고 리스트 추가 · 저장 · 초기화 · 스캔기록 · 스캔 저장을 잠근다. 직접 리스트에 저장 안 한 줄 · 스캔은 화면에 남아 있어 돌아오면 그대로다. 직접 리스트의 스캔은 재고를 차감하지 않는다.
-  - **열**: 바코드 · 상품명(메모 📝) · 옵션명 · 요청개수(`alloc_qty`) · 쿠팡사이즈 · 위치 · 개수(찾은 수량 `picked_qty`, 대기면 빈칸 — 차감 뒤에도 같다) · 처리(대기 · 찾음 · 부족 n/m · 없음, 차감 뒤에는 '차감 완료' + `차감 n`(`deducted_qty`) + 원래 상태) · 출고박스(`box_no`) · 삭제(OPEN 만). 순서는 `line_seq`. 직접 리스트 표의 옛 '처리' 열은 '위치 · 스캔' 으로 이름을 바꿨다.
+  - **열**: 바코드 · 상품명(아래에 🚀 출고요청 · 📝 메모) · 옵션명 · 요청개수(`alloc_qty`) · 쿠팡사이즈 · 위치 · 개수(찾은 수량 `picked_qty`, 대기면 빈칸 — 차감 뒤에도 같다) · 처리(대기 · 찾음 · 부족 n/m · 없음, 차감 뒤에는 '차감 완료' + `차감 n`(`deducted_qty`) + 원래 상태) · 출고박스(`1 ×2 · 2 ×1` + 미배정 n) · 삭제(OPEN 만). 순서는 `line_seq`. 직접 리스트 표의 옛 '처리' 열은 '위치 · 스캔' 으로 이름을 바꿨다.
+  - **박스 (2026-12-22)**: 표 위 박스 줄(전체 · 미배정 n개 · 📦번호 칩 · + 박스)에서 고르면 그 범위의 줄만, 개수도 그 범위의 수량으로 보인다. 출고박스 칸을 누르면 줄 하나의 박스 배정 창, 줄을 체크하면 한꺼번에 옮기기 — 옮기는 수량은 보는 범위에 따라 다르다(전체 = 찾은 수량 전부 · 미배정 = 미배정 수량 · 박스 A = A 의 수량 전부). 대기 · 없음 줄은 건너뛰고 줄 수를 알린다. 차감이 끝난 카트는 보기만. 상태 `pages/useShipmentCartBoxes.ts` · 규칙(순수 함수) `services/shipmentCartBoxRules.ts` · 화면 `components/shipment/OutboundBoxBar.tsx` · `OutboundBoxMoveBar.tsx` · `OutboundBoxDialog.tsx`.
+    - 배분을 보내기 직전에 줄을 다시 읽어 화면과 다르면 보내지 않는다 — DB 는 찾은 수량만 확인하므로, 그사이 모바일이 박스만 옮긴 줄을 옛 배분으로 덮지 않게.
+    - '새 박스' 로 옮기기는 박스를 먼저 만들고(번호는 DB 가 정한다) 옮긴다 — 옮기기가 실패하면 빈 박스가 남을 수 있다.
   - **[재고 차감]**([스캔 저장] 오른쪽) = 카트 전체를 한 번만. 누르면 카트를 **다시 읽은 뒤** 차감될 수량(= 배정 수량 합) · 부족/없음 줄 수와 못 찾은 수량 · 대기 줄 수를 확인창에 보여 준다. 거절이면 DB 문구 그대로, 응답을 못 받으면 '반영됐을 수 있음' 안내 — 어느 쪽이든 다시 읽고 자동 재시도는 하지 않는다. 결과 · 오류는 토스트가 아니라 닫을 때까지 남는 안내 줄에 나온다.
   - **재고 부족 미리 보기**: 차감 전 카트는 줄과 함께 지금 재고를 읽어(`fetchOutboundCartStock`) 모자란 줄을 전부 표시한다(위치 아래 `재고 부족 · 재고 n` · 요약 'k줄'). 판정 `findStockShortages` 는 `si_outbound_cart_deduct` 와 같은 식 — `line_seq` 순으로 차례로 빼고 다른 카트의 예약은 보지 않는다(한쪽만 고치지 않는다). 부족 줄이 있으면 [재고 차감] 은 DB 로 보내지 않고 모자란 줄 전체를 나열한다. 재고 조회만 실패하면 막지 않는다(DB 가 최종 판정).
   - **[카트 삭제]** 는 차감 전 · 차감 완료 카트 모두 된다(줄은 cascade 로 같이 지워진다). 차감 전이면 예약이 풀리고, 차감 완료면 기록만 사라지며 **재고는 되돌아가지 않는다** — 결과가 달라서 확인 문구도 다르고, `deleteOutboundCart(…, expectedStatus)` 는 확인받은 상태 그대로일 때만 지운다(달라졌으면 `OutboundCartChangedError`). 줄 삭제(×)는 차감 전에만. 어느 쪽이든 사입 화면의 '출고' 수량(`in_qty`)은 **되돌아오지 않는다**. 고른 카트가 그사이 지워졌으면 안내 후 직접 리스트로 돌아간다.
 
 ### 모바일 출고리스트 (2026-12-22)
-`/mobile`(사이드 메뉴 맨 아래 '모바일')은 폰 전용 화면이다 — **Layout(사이드바) 밖**의 라우트이고 `ProtectedRoute` 로 감싼다. 처음(작업 고르기) → 출고 카트 목록(차감 전만) → 위치 순 카드 덱. 모양 · 흐름의 원본은 immongRK_scan 의 `mobileInbound.html`(코드는 공유하지 않는다 — 입고코드 휠 · 위치이동 · 카메라 · 박스 크기/이동 · 소리는 옮기지 않았다).
+`/mobile`(사이드 메뉴 맨 아래 '모바일')은 폰 전용 화면이다 — **Layout(사이드바) 밖**의 라우트이고 `ProtectedRoute` 로 감싼다. 처음(작업 고르기) → 출고 카트 목록(차감 전만) → 위치 순 카드 덱. 모양 · 흐름의 원본은 immongRK_scan 의 `mobileInbound.html`(코드는 공유하지 않는다 — 입고코드 휠 · 위치이동 · 카메라 · 박스 크기 · 소리는 옮기지 않았다).
 - **구조**: 규칙(순수 함수) `services/mobileOutboundRules.ts` · 상태 · 저장 `pages/useMobileOutbound.ts` · 화면 `pages/Mobile.tsx`(전환만) + `components/mobile/*` · 스타일 `pages/Mobile.css`(.mob-, 색은 `.mob-root` 의 CSS 변수). DB 는 `services/outboundCartService.ts` 만 쓴다. 작업을 늘릴 때는 `MobileHome` 에 버튼, 훅의 `MobileScreen` 에 화면을 더한다.
-- **카드** = 카트의 줄 1개(바코드 × 위치), 순서는 `compareLocation` → `line_seq`. [찾음] = 배정 수량 전부, [부족] = 키패드로 0 ~ 배정(0 = 없음, 배정과 같으면 찾음), [취소] = 대기로(박스까지 비움). 저장되면 뒤쪽의 다음 미처리 카드로, 없으면 완료 카드로 간다. 결과는 출고리스트의 처리 · 개수 · 출고박스 열에 그대로 보인다. 부족 · 없음은 기록이고 재고 차감은 배정 수량대로다(완료 카드가 못 찾은 수량과 함께 알린다).
-- **출고박스**: 번호는 1, 2, 3 … 한 줄 = 박스 하나(`box_no`). 지금 담는 박스는 카트마다 이 폰에 기억(localStorage `mobile_outbound_box_v1:<계정 id>`, 차감 · 삭제된 카트는 목록을 읽을 때 정리). 처음 값은 그 카트에서 쓴 최대 번호(없으면 1). 없음 줄은 박스가 null 이고, 이미 박스가 있는 줄의 수량을 고치면 그 박스를 유지한다(`boxNoForMark`). 처리한 카드의 📦 칩은 그 줄만, 제목의 📦 는 지금 담는 박스를 바꾼다.
-- **저장**: 처리 · 박스는 화면을 먼저 바꾸고 실패하면 되돌린다. 메모는 저장된 뒤에 바꾼다(실패해도 쓴 글이 남게). 한 번에 하나만 저장한다. `OutboundCartNetworkError` 는 같은 값으로 2번 더 보내고(같은 값을 다시 써도 결과가 같다), 그래도 안 되면 줄을 다시 읽어 실제로 저장됐는지 본다. `OutboundCartChangedError` 면 덱을 다시 읽고, 카트가 차감 완료 · 삭제됐으면 목록으로 돌아간다. 담기 · 차감에는 이 재시도를 쓰지 않는다.
-- **조회**: 요청 번호로만 반영한다. 진행 중인 저장이 끝난 뒤에 읽고, 읽는 도중 저장을 시작하면 그 조회는 버린다(저장 전 값이 덮지 않게). 다시 읽어도 보던 줄(id)의 카드에 머문다.
-- **주의**: 두 폰이 같은 줄을 처리하면 나중 저장이 이긴다(배정 수량만 확인하고 직전 처리 상태는 보지 않는다). 폰의 뒤로 가기는 `/mobile` 자체를 벗어난다.
+- **카드** = 카트의 줄 1개(바코드 × 위치), 순서는 `compareLocation` → `line_seq`. [찾음] = 배정 수량 전부, [부족] = 키패드로 0 ~ 배정(0 = 없음, 배정과 같으면 찾음), [취소] = 대기로(박스 수량까지 비움). 저장되면 뒤쪽의 다음 미처리 카드로, 없으면 완료 카드로 간다. 부족 · 없음은 기록이고 재고 차감은 배정 수량대로다(완료 카드가 못 찾은 수량과 함께 알린다). `🚀 출고요청`(`ship_note`, 파란 칸)은 읽기만, `📝 메모`(`memo`, 노란 칸)는 여기서 적는다 — 둘 다 카드에는 3줄까지, 누르면 전체.
+- **아래 버튼은 누른 순간 화면에 보이는 카드에 동작한다**(`MobileDeck.withVisibleItem` — 스크롤 위치로 정한다). 카드 번호(`index`)는 스크롤이 멈춘 뒤에 바뀌므로 번호만 믿으면 안 보이는 줄에 저장된다.
+- **출고박스**: 줄 × 박스 수량(`item.boxes`) — 한 줄을 여러 박스에 나눠 담고, 찾은 수량에서 남는 만큼이 '미배정'이다. 처리할 때는 항상 지금 담는 박스를 넘기고 배분은 DB(`si_outbound_cart_mark`)가 정한다: 대기 · 없음 → 비움, 줄면 큰 번호부터, 늘면(미배정이던 것 포함) 지금 담는 박스에. 화면에 먼저 보이는 값(`rebalanceBoxes`)이 같은 규칙이라 **SQL 과 한쪽만 고치지 않는다**.
+  - 지금 담는 박스는 카트마다 이 폰에 기억(localStorage `mobile_outbound_box_v1:<계정 id>`, 차감 · 삭제된 카트는 목록을 읽을 때 정리). 처음 값은 카트의 가장 큰 박스(없으면 1). 카트에 없는 번호여도 되고 첫 처리 때 DB 가 만든다.
+  - 제목의 📦 = 박스 고르기(빈 박스 포함, 종류 · 개수) · [새 박스](번호는 DB 가 정한다 — `si_outbound_cart_box_create`). 카드의 박스 칩 = 박스 이동(`BoxMoveSheet`): 몇 개를 다른 박스 · 새 박스 · '박스에서 빼기'(미배정)로. 이동은 지금 담는 박스를 바꾸지 않는다. 빈 박스 지우기는 출고리스트(PC)에서 한다.
+- **저장**: 처리 · 박스 이동은 화면을 먼저 바꾸고 실패하면 되돌린다. 메모는 저장된 뒤에 바꾼다(실패해도 쓴 글이 남게). 한 번에 하나만 저장한다(`runLocked`). 처리 · 메모의 `OutboundCartNetworkError` 는 같은 값으로 2번 더 보내고, 그래도 안 되면 줄을 다시 읽어 실제로 저장됐는지 본다. 박스 이동 · 새 박스의 `OutboundCartUnknownResultError` 는 **다시 보내지 않고** 덱을 다시 읽는다. `OutboundCartChangedError` 도 덱을 다시 읽고, 카트가 차감 완료 · 삭제됐으면 목록으로 돌아간다.
+- **조회**: 카트 · 줄 · 박스를 같이 읽고 요청 번호로만 반영한다. 진행 중인 저장이 끝난 뒤에 읽고, 읽는 도중 저장을 시작하면 그 조회는 버린다(저장 전 값이 덮지 않게). 다시 읽어도 보던 줄(id)의 카드에 머문다.
+- **주의**: 두 폰이 같은 줄을 처리하거나 박스를 옮기면 나중 저장이 이긴다(처리는 배정 수량, 이동은 찾은 수량만 확인한다). DB 함수의 잠금 순서는 늘 카트 → 줄(mark 는 카트 공유 잠금)이다 — 바꾸면 모바일 처리와 PC 박스 이동이 교착될 수 있다. 폰의 뒤로 가기는 `/mobile` 자체를 벗어난다.
 
 ### 홈 · 상품 랭킹 (2026-10-02)
 2026-12-22 부터 `/` 는 '안녕하세요' 한 줄만 보여 주는 홈(`pages/Index.tsx`)이고, 상품 랭킹은 `/ranking`(운영 › 상품 랭킹, `pages/ProductRanking.tsx`)이다. 랭킹은 로켓그로스 사입 화면의 값을 **상품(seller_product_id) 단위로 합쳐** 1~10위를 보여 준다.

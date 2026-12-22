@@ -214,7 +214,7 @@
   margin-top: 12px;
 }
 
-/* ── 보드: 엑셀 전 대기 상태 · 머리 오른쪽 복사 버튼 ─────────── */
+/* ── 보드: 엑셀 전 대기 상태 · 머리 오른쪽 펼치기/복사 버튼 ─────────── */
 .rc-card-idle {
   opacity: 0.6;
 }
@@ -224,8 +224,10 @@
   min-width: 0;
 }
 
-.rc-card-copy {
+.rc-card-actions {
   flex-shrink: 0;
+  display: flex;
+  gap: 6px;
 }
 
 .rc-card .rc-summary-list + .rc-script {

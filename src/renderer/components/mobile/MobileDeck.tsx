@@ -19,7 +19,7 @@ interface Props {
 
 const MobileDeck: React.FC<Props> = ({ outbound }) => {
   const {
-    cart, items, index, setIndex, move, goTo, summary, deckStatus, deckError, saving, currentBox,
+    cart, items, index, setIndex, move, goTo, summary, deckStatus, deckError, saving, currentBox, boxContents,
     openList, reloadDeck, markFound, clearMark, setSheet,
   } = outbound
 
@@ -49,12 +49,16 @@ const MobileDeck: React.FC<Props> = ({ outbound }) => {
   useEffect(() => () => window.clearTimeout(settleTimer.current), [])
 
   // ── 폭이 바뀌면(회전 등) 보던 카드에 다시 맞춘다 ──
+  //   높이만 바뀐 때(키보드 · 주소창)는 건드리지 않는다 — 넘기던 카드가 되돌아간다
   const indexRef = useRef(index)
   indexRef.current = index
   useEffect(() => {
+    let width = deckRef.current?.clientWidth ?? 0
     const handleResize = () => {
       const deck = deckRef.current
-      if (deck) deck.scrollTo({ left: indexRef.current * deck.clientWidth, behavior: 'auto' })
+      if (!deck || deck.clientWidth === width) return
+      width = deck.clientWidth
+      deck.scrollTo({ left: indexRef.current * width, behavior: 'auto' })
     }
     window.addEventListener('resize', handleResize)
     return () => window.removeEventListener('resize', handleResize)
@@ -65,10 +69,27 @@ const MobileDeck: React.FC<Props> = ({ outbound }) => {
   // ══════════════════════════════════════════════════════════════
   const openShort = useCallback((item: OutboundCartItem) => setSheet({ kind: 'short', itemId: item.id }), [setSheet])
   const openMemo = useCallback((item: OutboundCartItem) => setSheet({ kind: 'memo', itemId: item.id }), [setSheet])
-  const openBox = useCallback(
-    (item: OutboundCartItem) => setSheet({ kind: 'box', itemId: item.pick_status === null ? null : item.id }),
+  const openShipNote = useCallback(
+    (item: OutboundCartItem) => setSheet({ kind: 'shipNote', itemId: item.id }),
     [setSheet],
   )
+  const openBox = useCallback(() => setSheet({ kind: 'box' }), [setSheet])
+  const openMove = useCallback(
+    (item: OutboundCartItem, from: number | null) => setSheet({ kind: 'move', itemId: item.id, from }),
+    [setSheet],
+  )
+
+  /**
+   * 아래 버튼을 누른 순간 화면에 보이는 카드에 동작한다 (완료 카드면 아무 일도 없다).
+   *   카드 번호(index)는 스크롤이 멈춘 뒤에 바뀌고, [찾음] 뒤에는 화면보다 먼저 바뀐다 —
+   *   번호만 믿으면 넘기는 도중 누른 것이 안 보이는 줄에 저장된다.
+   */
+  const withVisibleItem = (action: (item: OutboundCartItem) => void) => {
+    const deck = deckRef.current
+    const at = deck && deck.clientWidth > 0 ? Math.round(deck.scrollLeft / deck.clientWidth) : index
+    setIndex(at)
+    if (items[at]) action(items[at])
+  }
 
   // ── 지금 카드 (완료 카드면 undefined) ──
   const current = items[index]
@@ -96,7 +117,7 @@ const MobileDeck: React.FC<Props> = ({ outbound }) => {
           {loaded && (
             <button
               type="button" className="mob-boxbtn" title="지금 담는 박스"
-              onClick={() => setSheet({ kind: 'box', itemId: null })}
+              onClick={openBox}
             >
               📦 {currentBox} ▾
             </button>
@@ -146,10 +167,15 @@ const MobileDeck: React.FC<Props> = ({ outbound }) => {
         {items.map((item, i) => (
           <MobilePickCard
             key={item.id} item={item} position={i + 1} total={items.length}
-            onEdit={openShort} onClear={clearMark} onOpenMemo={openMemo} onOpenBox={openBox}
+            onEdit={openShort} onClear={clearMark} onOpenMemo={openMemo}
+            onOpenShipNote={openShipNote} onOpenBox={openBox} onOpenMove={openMove}
           />
         ))}
-        {loaded && <MobileEndCard items={items} summary={summary} onGoTo={goTo} onNextCart={openList} />}
+        {loaded && (
+          <MobileEndCard
+            items={items} summary={summary} boxContents={boxContents} onGoTo={goTo} onNextCart={openList}
+          />
+        )}
       </div>
 
       {/* ── 아래 버튼 ── */}
@@ -157,18 +183,18 @@ const MobileDeck: React.FC<Props> = ({ outbound }) => {
         <div className="half">
           <button
             type="button" className={`act line${current?.memo ? ' has' : ''}`}
-            disabled={!current} onClick={() => current && openMemo(current)}
+            disabled={!current} onClick={() => withVisibleItem(openMemo)}
           >
             메모
           </button>
           <button
             type="button" className={`act line${dim}`}
-            disabled={!current} onClick={() => current && openShort(current)}
+            disabled={!current} onClick={() => withVisibleItem(openShort)}
           >
             부족
           </button>
         </div>
-        <button type="button" className={`act found${dim}`} disabled={!current} onClick={() => void markFound()}>
+        <button type="button" className={`act found${dim}`} disabled={!current} onClick={() => withVisibleItem((item) => void markFound(item))}>
           <MobileIcon name="check" size={24} strokeWidth={3} />찾음
         </button>
       </div>

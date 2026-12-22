@@ -3,6 +3,7 @@
    - 카트를 고르지 않으면(null) '직접 리스트' — 기존 화면 그대로
    - 되돌릴 수 없는 작업(차감 · 카트 삭제)은 확인 창을 띄우기 직전에 카트를 다시 읽는다
      (그사이 모바일에서 처리하거나 사입 화면에서 더 담았을 수 있다)
+   - 출고박스 보기 · 이동은 useShipmentCartBoxes
    - DB 호출은 services/outboundCartService, 수량 규칙은 services/outboundCartRules
    ================================================================ */
 
@@ -11,6 +12,7 @@ import {
   deductOutboundCart,
   deleteOutboundCart,
   deleteOutboundCartItem,
+  fetchOutboundCartBoxes,
   fetchOutboundCartItems,
   fetchOutboundCartProgress,
   fetchOutboundCarts,
@@ -20,8 +22,10 @@ import {
 } from '../services/outboundCartService'
 import { deductQtyOf, findStockShortages, outboundCartLabel } from '../services/outboundCartRules'
 import { getCurrentLabelAccount } from '../services/labelService'
+import { useShipmentCartBoxes } from './useShipmentCartBoxes'
 import type {
   OutboundCart,
+  OutboundCartBox,
   OutboundCartItem,
   OutboundCartProgress,
   OutboundStockShortage,
@@ -42,13 +46,14 @@ export interface ShipmentCartNotice {
 /** 카트 하나를 읽은 결과 — 재고는 줄과 같은 때의 것이라 한 번에 바꾼다 */
 interface CartContent {
   items: OutboundCartItem[]
+  boxes: OutboundCartBox[]
   /** null = 읽지 않음(차감 완료 카트) 또는 읽지 못함(stockError) */
   stockByKey: Map<string, number> | null
   stockError: string | null
 }
 
 /** 진행 중인 작업 (한 번에 하나) */
-export type ShipmentCartBusy = 'deduct' | 'deleteCart' | 'deleteItem'
+export type ShipmentCartBusy = 'deduct' | 'deleteCart' | 'deleteItem' | 'box'
 
 /** 카트 줄 요약 */
 export interface ShipmentCartSummary {
@@ -202,8 +207,13 @@ export function useShipmentCart(showToast: (text: string) => void) {
     const requestId = ++itemsRequestRef.current
     setItemsLoading(true)
     try {
+      const [rows, boxes] = await Promise.all([
+        fetchOutboundCartItems(userId, cartId),
+        fetchOutboundCartBoxes(userId, cartId),
+      ])
       const next: CartContent = {
-        items: await fetchOutboundCartItems(userId, cartId),
+        items: rows,
+        boxes,
         stockByKey: null,
         stockError: null,
       }
@@ -467,6 +477,12 @@ export function useShipmentCart(showToast: (text: string) => void) {
     [carts, progress],
   )
 
+  // ── 출고박스 (보기 · 이동 · 만들기) ────────────────────────────
+  const boxes = useShipmentCartBoxes({
+    userId, cartId: selectedId, items, boxes: content?.boxes ?? null,
+    runExclusive, loadContent, reload, setNotice, showToast,
+  })
+
   const isLoading = cartsLoading || itemsLoading
   const canDeduct = selectedCart !== null && !isDone && !isLoading && busy === null && (items?.length ?? 0) > 0
 
@@ -477,6 +493,8 @@ export function useShipmentCart(showToast: (text: string) => void) {
     items, itemsError, summary, isDone, isLoading, shortages, stockError,
     // ── 작업 ──
     busy, canDeduct, refresh, deduct, removeCart, removeItem,
+    // ── 출고박스 ──
+    boxes,
     // ── 안내 ──
     notice, dismissNotice: useCallback(() => setNotice(null), []),
   }

@@ -31,7 +31,16 @@ export interface RgItem {
   out_qty: number | null                  // 반출 수량
   order_qty: number | null                // 주문 수량 (주문 🔗 적용 시 영속화, net = 주문-취소-출고)
   cart_qty: number | null                 // 🛒 카트 수량 (선택 카트의 ft_cart_items.order_qty 합)
-  note: string | null                     // 메모 (인라인 편집 → 저장)
+  // ── 비고 3종 (docs/sql/2026-12-22_outbound_boxes_and_notes.sql) ──
+  //   📌 note = 사입요청 · 💌 order_note = 주문요청(장바구니 요청사항) · 🚀 ship_note = 출고요청(출고리스트)
+  //   *_shared = 같은 등록상품의 모든 옵션에 같은 내용으로 들어 있다
+  //   새 칼럼은 API 매핑(mapListItemToRgItems 등)이 채우지 않으므로 optional
+  note: string | null                     // 📌 사입요청
+  order_note?: string | null              // 💌 주문요청
+  ship_note?: string | null               // 🚀 출고요청
+  note_shared?: boolean
+  order_note_shared?: boolean
+  ship_note_shared?: boolean
   item_status: string | null              // 상품 상태 ('NOT_AVAILABLE'=비활성화, null/그외=활성)
   weight: number | null
   width: number | null
