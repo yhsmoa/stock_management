@@ -7,7 +7,7 @@
 // DB 행 (칼럼 그대로)
 // ══════════════════════════════════════════════════════════════════
 
-/** OPEN = 차감 전 (재고 예약 중) · DONE = 재고 차감 완료 (더 바꿀 수 없음) */
+/** OPEN = 차감 전 (재고 예약 중) · DONE = 재고 차감 완료 (고칠 수 없고 카트 삭제만 된다) */
 export type OutboundCartStatus = 'OPEN' | 'DONE'
 
 /** 줄 처리 상태 — null(대기)은 칼럼 쪽에서 `| null` 로 표시한다 */
@@ -51,8 +51,8 @@ export interface OutboundCartItem {
   deducted_at: string | null
 }
 
-/** 예약 · 차감 수량 계산에 필요한 칼럼만 */
-export type OutboundQtyLine = Pick<OutboundCartItem, 'pick_status' | 'picked_qty' | 'alloc_qty'>
+/** 예약 · 차감 수량 계산에 필요한 칼럼만 — 배정 수량뿐이다 (처리 상태는 수량을 바꾸지 않는다) */
+export type OutboundQtyLine = Pick<OutboundCartItem, 'alloc_qty'>
 
 /** 재고 부족 판정에 필요한 칼럼만 */
 export type OutboundStockCheckLine = OutboundQtyLine
@@ -174,7 +174,7 @@ export interface OutboundCartAddResult {
 }
 
 export interface OutboundCartDeductResult {
-  /** 차감한 줄 수 (0개짜리 포함) */
+  /** 차감한 줄 수 */
   lines: number
   /** 뺀 수량 합 */
   qty: number

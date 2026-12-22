@@ -29,14 +29,11 @@ import { stockKeyOf } from './stockImportService'
 // ══════════════════════════════════════════════════════════════════
 
 /**
- * 재고에서 뺄 수량 — 없음(NONE) 0 · 부족(SHORT) 찾은 수량 · 그 밖(대기 · 찾음) 배정 수량 전부.
- *   si_outbound_cart_deduct 의 v_need 와 같은 식.
+ * 재고에서 뺄 수량 = 배정 수량 그대로 (찾음 · 부족 · 없음 · 대기 모두).
+ *   처리 상태와 찾은 수량은 기록일 뿐이다 — 배정했는데 못 찾은 상품은 그 위치에 없는 것이므로
+ *   재고에서도 빠져야 한다. si_outbound_cart_deduct 의 v_need 와 같은 식.
  */
-export function deductQtyOf(line: OutboundQtyLine): number {
-  if (line.pick_status === 'NONE') return 0
-  if (line.pick_status === 'SHORT') return line.picked_qty ?? 0
-  return line.alloc_qty
-}
+export const deductQtyOf = (line: OutboundQtyLine): number => line.alloc_qty
 
 /** 차감 전 줄이 잡아 둔(예약) 수량 — si_outbound_cart_add 의 v_reserved 와 같은 식 (차감 수량과 같다) */
 export const reservedQtyOf = (line: OutboundQtyLine): number => deductQtyOf(line)

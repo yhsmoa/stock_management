@@ -27,7 +27,7 @@ const TILES: readonly { key: 'found' | 'short' | 'none' | 'total'; label: string
 
 function endMessage({ left, total, missingQty }: DeckSummary): string {
   if (left > 0) return '남은 카드를 확인하세요.'
-  if (missingQty > 0) return `못 찾은 상품 ${missingQty}개 — 재고 차감 때 찾은 수량만 빠집니다.`
+  if (missingQty > 0) return `못 찾은 ${missingQty}개도 재고 차감 때 배정 수량대로 빠집니다.`
   return `${total}장 모두 찾았습니다.`
 }
 

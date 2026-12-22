@@ -11,9 +11,11 @@
 --     ③ 출고리스트 [재고 차감] = si_outbound_cart_deduct()  (카트 전체를 한 번에, 한 번만)
 --
 --   예약: 차감 전(OPEN) 카트의 줄은 그 위치 재고를 '예약' 한다 — 다른 카트가 같은 재고를
---         또 배정하지 못한다. 예약 수량 = 없음 0 · 부족 찾은 수량 · 그 밖(대기 · 찾음) 배정 수량.
+--         또 배정하지 못한다. 예약 수량 = 배정 수량 (처리 상태와 무관).
 --
---   차감 수량(줄마다): 없음 0 · 부족 찾은 수량 · 그 밖(대기 · 찾음) 배정 수량 전부.
+--   차감 수량(줄마다) = **배정 수량 그대로** (2026-12-22 변경). 모바일의 찾음 · 부족 · 없음은
+--   기록일 뿐 차감 수량을 바꾸지 않는다 — 배정했는데 못 찾은 상품은 그 위치에 없는 것이므로
+--   재고에서도 빠져야 한다. (처음에는 부족 = 찾은 수량 · 없음 = 0 이었다)
 --   차감은 한 트랜잭션 — 한 줄이라도 재고가 모자라면 아무것도 빼지 않는다.
 --
 --   같은 계정의 재고 이동(si_stocks_move) · 카트 저장 · 차감은 한 번에 하나씩 돈다
@@ -207,11 +209,7 @@ begin
        and btrim(coalesce(barcode, ''))  = v_bc;
 
     -- 차감 전 카트들이 이미 잡아 둔 수량 (이 호출에서 앞서 넣은 줄 포함)
-    select coalesce(sum(case
-             when i.pick_status = 'NONE'  then 0
-             when i.pick_status = 'SHORT' then coalesce(i.picked_qty, 0)
-             else i.alloc_qty
-           end), 0) into v_reserved
+    select coalesce(sum(i.alloc_qty), 0) into v_reserved
       from public.si_outbound_cart_items i
       join public.si_outbound_carts c on c.id = i.cart_id
      where i.user_id = p_user_id
@@ -282,12 +280,12 @@ comment on function public.si_outbound_cart_add(uuid, uuid, text, jsonb, jsonb) 
 -- ═══════════════════════════════════════════════════════════════════
 -- si_outbound_cart_deduct — 카트 전체의 재고 차감 (한 번만)
 --
---   줄마다 뺄 수량: 없음(NONE) 0 · 부족(SHORT) 찾은 수량 · 그 밖(대기 · 찾음) 배정 수량 전부
+--   줄마다 뺄 수량 = 배정 수량 그대로 (찾음 · 부족 · 없음 표시와 무관)
 --   그 줄의 위치 + 바코드 재고에서 뺀다 (같은 키의 행이 여러 개면 id 순으로 나눠 뺀다).
 --   수량이 0 이 된 재고 행은 지우지 않는다 ([엑셀 추가] › 차감과 같다).
 --   한 줄이라도 재고가 모자라면 오류 — 아무것도 빼지 않는다.
 --
---   돌려주는 값: { "lines": 차감한 줄 수(0 개짜리 포함), "qty": 뺀 수량 합 }
+--   돌려주는 값: { "lines": 차감한 줄 수, "qty": 뺀 수량 합 }
 -- ═══════════════════════════════════════════════════════════════════
 
 create or replace function public.si_outbound_cart_deduct(
@@ -337,11 +335,8 @@ begin
      order by line_seq
        for update
   loop
-    v_need := case
-                when v_item.pick_status = 'NONE'  then 0
-                when v_item.pick_status = 'SHORT' then coalesce(v_item.picked_qty, 0)
-                else v_item.alloc_qty
-              end;
+    -- 배정 수량 그대로 (찾음 · 부족 · 없음과 무관)
+    v_need := v_item.alloc_qty;
 
     if v_need > 0 then
       -- 그 위치 + 바코드의 재고 (잠그고 합계 확인)

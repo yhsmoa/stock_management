@@ -58,6 +58,7 @@ const QTY_FILTER_LABELS: Record<string, string> = {
   order:  '주문',
   in_qty: '출고',
   out_qty: '반출',
+  warehouse: '창고 재고',
   c_stock: 'C.재고',
   personal: '개인',
 }
@@ -1020,7 +1021,7 @@ const PurchaseManagement: React.FC = () => {
             </DropdownSubmenu>
           </DropdownMenu>
 
-          {/* ── [필터] 수량 컬럼 기반 필터 (입력 / 주문 / 출고 / 반출 / C.재고 / 개인) ─ */}
+          {/* ── [필터] 수량 컬럼 기반 필터 (입력 / 주문 / 출고 / 반출 / 창고 재고 / C.재고 / 개인) ─ */}
           <DropdownMenu
             label={`필터${QTY_FILTER_LABELS[activeFilter ?? ''] ? ` · ${QTY_FILTER_LABELS[activeFilter!]}` : ''}`}
             triggerClassName={`purchase-filter-trigger${QTY_FILTER_LABELS[activeFilter ?? ''] ? ' active' : ''}`}
@@ -1052,6 +1053,13 @@ const PurchaseManagement: React.FC = () => {
               title="반출 수량이 1 이상인 행"
             >
               반출
+            </DropdownItem>
+            <DropdownItem
+              className={activeFilter === 'warehouse' ? 'active' : ''}
+              onClick={() => handleFilterToggle('warehouse')}
+              title="우리 창고 재고('창고' 열)가 1 이상인 행"
+            >
+              창고 재고
             </DropdownItem>
             <DropdownItem
               className={activeFilter === 'c_stock' ? 'active' : ''}

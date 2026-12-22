@@ -74,7 +74,7 @@ const formatTime = (iso: string): string => new Date(iso).toLocaleString('ko-KR'
 function statusTitleOf(item: OutboundCartItem): string | undefined {
   const lines: string[] = []
   if (item.picked_at) lines.push(`처리: ${item.picked_by ?? '(계정 모름)'} · ${formatTime(item.picked_at)}`)
-  if (item.deducted_at) lines.push(`재고 차감: ${formatTime(item.deducted_at)}`)
+  if (item.deducted_at) lines.push(`재고 차감: ${item.deducted_qty ?? 0}개 · ${formatTime(item.deducted_at)}`)
   return lines.join('\n') || undefined
 }
 
@@ -93,7 +93,7 @@ const StatusCell: React.FC<{ item: OutboundCartItem }> = ({ item }) => {
         차감 완료
       </span>
       <span style={{ marginLeft: '6px', fontSize: theme.fontSize.xs, color: theme.colors.textSecondary }}>
-        {view.label}
+        차감 {item.deducted_qty ?? 0} · {view.label}
       </span>
     </span>
   )
@@ -156,9 +156,9 @@ const OutboundCartTable: React.FC<OutboundCartTableProps> = React.memo(({
                   {item.location || '(위치없음)'}
                   {shortage && <ShortageMark shortage={shortage} />}
                 </td>
-                {/* 개수 — 차감 전: 찾은 수량(대기면 빈칸) · 차감 후: 실제로 뺀 수량 */}
+                {/* 개수 — 찾은 수량 (대기면 빈칸). 차감 수량은 처리 칸에 */}
                 <td style={{ ...tdCenter, fontWeight: 600 }}>
-                  {item.deducted_at ? item.deducted_qty : item.picked_qty}
+                  {item.picked_qty}
                 </td>
                 <td style={theme.table.td}><StatusCell item={item} /></td>
                 <td style={tdCenter}>{item.box_no}</td>

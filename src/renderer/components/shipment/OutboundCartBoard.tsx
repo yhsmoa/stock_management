@@ -160,7 +160,7 @@ const OutboundCartBoard: React.FC<CartProps> = ({ cart }) => {
           <Button variant="default" onClick={cart.refresh} disabled={isLocked} style={smallButton}>
             {isLoading ? '불러오는 중...' : '새로고침'}
           </Button>
-          {selectedCart && !isDone && (
+          {selectedCart && (
             <Button variant="danger" onClick={cart.removeCart} disabled={isLocked} style={smallButton}>
               {busy === 'deleteCart' ? '삭제 중...' : '카트 삭제'}
             </Button>

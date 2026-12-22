@@ -58,6 +58,8 @@ export interface ShipmentCartSummary {
   short: number
   none: number
   waiting: number
+  /** 부족 · 없음 줄에서 못 찾은 수량 합 (기록 — 차감 수량을 바꾸지 않는다) */
+  missingQty: number
   /** 차감 예정 수량 합 (deductQtyOf) */
   deductQty: number
 }
@@ -73,7 +75,7 @@ export interface ShipmentCartOption {
 
 function summarizeItems(items: readonly OutboundCartItem[]): ShipmentCartSummary {
   const summary: ShipmentCartSummary = {
-    lineCount: items.length, allocQty: 0, found: 0, short: 0, none: 0, waiting: 0, deductQty: 0,
+    lineCount: items.length, allocQty: 0, found: 0, short: 0, none: 0, waiting: 0, missingQty: 0, deductQty: 0,
   }
   for (const item of items) {
     summary.allocQty += item.alloc_qty
@@ -82,6 +84,7 @@ function summarizeItems(items: readonly OutboundCartItem[]): ShipmentCartSummary
     else if (item.pick_status === 'SHORT') summary.short += 1
     else if (item.pick_status === 'NONE') summary.none += 1
     else summary.waiting += 1
+    if (item.pick_status !== null) summary.missingQty += item.alloc_qty - (item.picked_qty ?? 0)
   }
   return summary
 }
@@ -277,8 +280,8 @@ export function useShipmentCart(showToast: (text: string) => void) {
     }
   }, [])
 
-  /** 확인 창 직전에 다시 읽기 — 차감 전 카트일 때만 값을 준다 (아니면 사유를 안내) */
-  const readOpenCart = useCallback(async () => {
+  /** 확인 창 직전에 다시 읽기 — 목록 · 줄을 새로 읽었고 서로 맞을 때만 값을 준다 (아니면 사유를 안내) */
+  const readFreshCart = useCallback(async () => {
     const cartId = selectedIdRef.current
     if (!cartId) return null
     const fresh = await reload()
@@ -289,8 +292,13 @@ export function useShipmentCart(showToast: (text: string) => void) {
       }
       return null
     }
-    if (fresh.cart.status !== 'OPEN' || hasDeductedLine(fresh.content.items)) {
-      setNotice({ tone: 'error', text: '그사이 재고 차감이 끝난 카트입니다 — 더 바꿀 수 없습니다.' })
+    // 목록과 줄은 따로 읽는다 — 그 사이에 차감이 끝났으면 상태와 줄이 어긋난다
+    const { cart, content: { items: rows } } = fresh
+    const isMismatched = cart.status === 'OPEN'
+      ? hasDeductedLine(rows)
+      : rows.some((item) => item.deducted_at === null)
+    if (isMismatched) {
+      setNotice({ tone: 'error', text: '확인하는 사이에 카트의 상태가 바뀌었습니다. 다시 눌러 주세요.' })
       return null
     }
     return fresh
@@ -312,9 +320,13 @@ export function useShipmentCart(showToast: (text: string) => void) {
 
   const deduct = useCallback(() => runExclusive('deduct', async () => {
     if (!userId) return
-    const fresh = await readOpenCart()
+    const fresh = await readFreshCart()
     if (!fresh) return
     const { cart, content: { items: rows, stockError } } = fresh
+    if (cart.status !== 'OPEN') {
+      setNotice({ tone: 'error', text: '그사이 재고 차감이 끝난 카트입니다 — 더 차감하지 않습니다.' })
+      return
+    }
     if (rows.length === 0) {
       setNotice({ tone: 'error', text: '카트에 줄이 없어 차감할 것이 없습니다.' })
       return
@@ -337,14 +349,18 @@ export function useShipmentCart(showToast: (text: string) => void) {
 
     // ── 확인 ──
     const summary = summarizeItems(rows)
+    const missingLines = summary.short + summary.none
     const confirmed = window.confirm([
       `[${cart.cart_name}] 재고를 차감하시겠습니까?`,
       '',
       `차감될 수량: ${summary.deductQty.toLocaleString()}개 (${summary.lineCount.toLocaleString()}줄)`,
+      '찾음 · 부족 · 없음 표시와 상관없이 배정된 수량 그대로 차감됩니다.',
+      ...(missingLines > 0
+        ? [`※ 부족 · 없음 ${missingLines.toLocaleString()}줄(못 찾은 ${summary.missingQty.toLocaleString()}개)도 배정 수량대로 차감됩니다.`]
+        : []),
       ...(summary.waiting > 0
         ? [`※ 아직 찾지 않은(대기) 줄 ${summary.waiting.toLocaleString()}개도 배정 수량 전부 차감됩니다.`]
         : []),
-      '부족 줄은 찾은 수량만, 없음 줄은 0개 차감됩니다.',
       ...(stockError
         ? ['※ 재고를 읽지 못해 모자란 줄을 미리 확인하지 못했습니다 (모자라면 아무것도 차감되지 않습니다).']
         : []),
@@ -371,32 +387,43 @@ export function useShipmentCart(showToast: (text: string) => void) {
     }
     setNotice(result)
     await reload()
-  }), [runExclusive, readOpenCart, reload, userId, account])
+  }), [runExclusive, readFreshCart, reload, userId, account])
 
   // ═════════════════════════════════════════════════════════════════
-  // 삭제 (차감 전에만)
+  // 삭제 — 카트는 언제든, 줄은 차감 전에만
+  //   (차감된 줄 하나만 지우면 카트의 차감 기록이 어긋난다)
   // ═════════════════════════════════════════════════════════════════
 
   const removeCart = useCallback(() => runExclusive('deleteCart', async () => {
     if (!userId) return
-    const fresh = await readOpenCart()
+    const fresh = await readFreshCart()
     if (!fresh) return
     const { cart, content: { items: rows } } = fresh
+    const deductedQty = rows.reduce((sum, item) => sum + (item.deducted_qty ?? 0), 0)
     if (!window.confirm([
       `출고 카트 [${cart.cart_name}] 을(를) 삭제하시겠습니까?`,
-      `담긴 ${rows.length.toLocaleString()}줄과 처리 기록도 함께 지워지며 되돌릴 수 없습니다.`,
-      "재고는 바뀌지 않고, 사입 화면의 '출고' 수량도 다시 채워지지 않습니다.",
+      ...(cart.status === 'DONE'
+        ? [
+            '',
+            '재고 차감이 끝난 카트입니다.',
+            `지우면 이 카트의 기록(줄 ${rows.length.toLocaleString()}개 · 차감 ${deductedQty.toLocaleString()}개)만 사라지고 재고는 되돌아가지 않습니다.`,
+            '되돌릴 수 없습니다.',
+          ]
+        : [
+            `담긴 ${rows.length.toLocaleString()}줄과 처리 기록도 함께 지워지며 되돌릴 수 없습니다.`,
+            "재고는 바뀌지 않고(예약만 풀림), 사입 화면의 '출고' 수량도 다시 채워지지 않습니다.",
+          ]),
     ].join('\n'))) return
 
     try {
-      await deleteOutboundCart(userId, cart.id)
+      await deleteOutboundCart(userId, cart.id, cart.status)
       switchTo(null)
       showToast('카트 삭제 완료')
     } catch (err) {
       noticeDeleteError(err)
     }
     await reload()
-  }), [runExclusive, readOpenCart, reload, switchTo, noticeDeleteError, showToast, userId])
+  }), [runExclusive, readFreshCart, reload, switchTo, noticeDeleteError, showToast, userId])
 
   const removeItem = useCallback((item: OutboundCartItem) => runExclusive('deleteItem', async () => {
     if (!userId) return

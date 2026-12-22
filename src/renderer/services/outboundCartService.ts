@@ -19,6 +19,7 @@ import type {
   OutboundCartItem,
   OutboundCartLineInput,
   OutboundCartProgress,
+  OutboundCartStatus,
   OutboundQtyLine,
   OutboundRgUpdate,
   OutboundStockInput,
@@ -160,7 +161,7 @@ export async function fetchOpenReservations(userId: string): Promise<Map<string,
     'fetchOpenReservations',
     (from, to) => supabase
       .from(ITEMS)
-      .select('barcode, location, alloc_qty, pick_status, picked_qty')
+      .select('barcode, location, alloc_qty')
       .eq('user_id', userId)
       .is('deducted_at', null)
       .order('id', { ascending: true })
@@ -358,24 +359,34 @@ export function saveOutboundCartItemMemo(
 }
 
 // ══════════════════════════════════════════════════════════════════
-// 삭제 (차감 전에만 — 지우면 예약도 풀린다)
+// 삭제 — 카트는 언제든, 줄은 차감 전에만 (차감 전 것을 지우면 예약도 풀린다)
 // ══════════════════════════════════════════════════════════════════
 
-/** 카트 삭제 — 줄도 함께 지워진다 (on delete cascade) */
-export async function deleteOutboundCart(userId: string, cartId: string): Promise<void> {
+/**
+ * 카트 삭제 — 줄도 함께 지워진다 (on delete cascade). 차감 완료 카트를 지워도 재고는 되돌아가지 않는다.
+ *   expectedStatus = 사용자에게 확인받을 때의 상태. 그사이 달라졌으면 지우지 않고 OutboundCartChangedError
+ *   (OPEN 과 DONE 은 지웠을 때의 결과가 달라 다시 물어야 한다)
+ */
+export async function deleteOutboundCart(
+  userId: string,
+  cartId: string,
+  expectedStatus: OutboundCartStatus,
+): Promise<void> {
   const { data, error } = await supabase
     .from(CARTS)
     .delete()
     .eq('id', cartId)
     .eq('user_id', userId)
-    .eq('status', 'OPEN')
+    .eq('status', expectedStatus)
     .select('id')
   if (error) {
     console.error('[outboundCartService:deleteOutboundCart]', error)
     throw toError(error)
   }
   if (!data?.length) {
-    throw new OutboundCartChangedError('지울 수 없습니다 — 이미 재고 차감이 끝났거나 지워진 카트입니다.')
+    throw new OutboundCartChangedError(expectedStatus === 'OPEN'
+      ? '지울 수 없습니다 — 재고 차감이 끝났거나 이미 지워진 카트입니다.'
+      : '지울 수 없습니다 — 이미 지워진 카트입니다.')
   }
 }
 

@@ -377,8 +377,8 @@ export function usePurchaseManagement() {
   /* ── 창고 재고 (barcode → si_stocks.qty 합산) ──────────── */
   const [warehouseQtyMap, setWarehouseQtyMap] = useState<Map<string, number>>(new Map())
 
-  /* ── 필터 (입력(input) / 주문(order_qty) / 출고(in_qty) / 반출 / C.재고 / 개인 / NO 바코드 / 📌 노트) ─ */
-  type FilterKey = 'input' | 'order' | 'in_qty' | 'out_qty' | 'c_stock' | 'personal' | 'no_barcode' | 'note'
+  /* ── 필터 (입력(input) / 주문(order_qty) / 출고(in_qty) / 반출 / 창고 재고 / C.재고 / 개인 / NO 바코드 / 📌 노트) ─ */
+  type FilterKey = 'input' | 'order' | 'in_qty' | 'out_qty' | 'warehouse' | 'c_stock' | 'personal' | 'no_barcode' | 'note'
   const [activeFilter, setActiveFilter] = useState<FilterKey | null>(null)
 
   /* ── [상품기준] 체크박스 — 필터·정렬 조건의 적용 단위 (기본: 상품) ─
@@ -451,7 +451,7 @@ export function usePurchaseManagement() {
       result = result.filter((item) => item.item_status === 'NOT_AVAILABLE')
     }
 
-    // ── STEP A: 필터 토글 (input/in_qty/out_qty/order/c_stock/personal/no_barcode/note) ──
+    // ── STEP A: 필터 토글 (input/in_qty/out_qty/order/warehouse/c_stock/personal/no_barcode/note) ──
     //   각 필터는 '옵션 한 행이 조건에 맞는가' 만 정의하고,
     //   상품 단위 확장 여부는 [상품기준] 체크박스(applyMatchScope)가 정한다.
     let matchesFilter: ((item: RgItem) => boolean) | null = null
@@ -465,6 +465,10 @@ export function usePurchaseManagement() {
     // 주문 필터: order_qty(주문 열) 가 1 이상인 행
     else if (activeFilter === 'order') {
       matchesFilter = (item) => item.order_qty != null && item.order_qty > 0
+    }
+    // 창고 재고 필터: 우리 창고 재고(si_stocks 합)가 1 이상인 행 — 표의 '창고' 열과 같은 barcode 조회
+    else if (activeFilter === 'warehouse') {
+      matchesFilter = (item) => !!item.barcode && (warehouseQtyMap.get(item.barcode) ?? 0) > 0
     }
     // C.재고 필터: 쿠팡 판매가능 재고(orderable_qty) 가 1 이상인 행
     //   값은 si_rg_item_data(재고 SKU 엑셀)에서 옵션 ID 로 붙인다 — 표의 'C.재고' 열과 동일.
@@ -608,7 +612,7 @@ export function usePurchaseManagement() {
     }
 
     return result
-  }, [activeFilter, productScope, statusFilter, items, itemDataMap, returnAggMap, periodSalesMap, personalOrderQtyMap, viewsDataMap, recentViewDates, searchQuery, searchMode, sort, salesPeriod])
+  }, [activeFilter, productScope, statusFilter, items, itemDataMap, warehouseQtyMap, returnAggMap, periodSalesMap, personalOrderQtyMap, viewsDataMap, recentViewDates, searchQuery, searchMode, sort, salesPeriod])
 
   const handleFilterToggle = (filter: FilterKey) => {
     setActiveFilter((prev) => (prev === filter ? null : filter))
