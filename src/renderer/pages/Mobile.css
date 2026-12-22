@@ -1,0 +1,230 @@
+/* ================================================================
+   모바일 (/mobile) — 폰(390px 기준) 전용 화면
+   - 전부 .mob- 접두 · 색은 .mob-root 의 CSS 변수 (전역 스타일은 바꾸지 않는다)
+   - PC 에서 열면 가운데에 폰 폭(--mob-width)으로 보인다
+   - 모양의 원본: immongRK_scan 모바일 입고 (따뜻한 회백 바탕 · 코랄 주색 · 검정 칩)
+   ================================================================ */
+
+.mob-root {
+  --mob-width: 480px;
+  --bg: #F4F2EE; --card: #FFFFFF; --ink: #17161A; --ink2: #4B4A52;
+  --muted: #6B6A72; --muted2: #9A98A0; --faint: #B9B7BE; --line: #E6E3DD; --fill: #EFEDE8;
+  --coral: #E4432A; --coral-dark: #B8321C; --coral-tint: #FBE6E1;
+  --green: #15803D; --green-dark: #0F6E46; --green-tint: #DDF2E6; --green-bg: #F7FBF8; --green-line: #CDE8D8;
+  --red-tint: #FFF8F6; --red-line: #F2CFC8; --red-ink: #B23A2E;
+  --blue: #1D4ED8; --blue-tint: #E8EEFF;
+  --violet: #3C3489; --violet-tint: #EEEDFE;
+  --amber: #D97706; --amber-bg: #FFFBEB; --amber-line: #FCD34D; --amber-ink: #92400E;
+
+  position: fixed; top: 0; left: 0; right: 0;
+  height: 100vh; height: 100dvh;
+  display: flex; justify-content: center;
+  background: var(--bg); color: var(--ink);
+  font-family: "Noto Sans KR", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-size: 15px; line-height: normal;
+}
+.mob-root * { -webkit-tap-highlight-color: transparent; }
+.mob-root button, .mob-root input, .mob-root textarea { font-family: inherit; touch-action: manipulation; }
+.mob-root button { cursor: pointer; }
+.mob-root button:disabled { cursor: default; }
+.mob-root svg { flex: none; }
+
+.mob-page { position: relative; width: 100%; max-width: var(--mob-width); height: 100%; overflow: hidden; background: var(--bg); }
+.mob-screen { height: 100%; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior-y: contain; }
+.mob-screen.deck { overflow: hidden; }
+
+/* ── 위 줄 ─────────────────────────────────────────────────────── */
+.mob-top { flex: none; height: 56px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 6px; }
+.mob-top.home { padding: 0 16px; gap: 10px; }
+.mob-back { flex: none; height: 40px; padding: 0 10px; border: 0; background: transparent; font-size: 15px; font-weight: 700; color: var(--coral); display: inline-flex; align-items: center; gap: 2px; border-radius: 10px; }
+.mob-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
+.mob-title b { min-width: 0; font-size: 18px; font-weight: 900; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-title b.small { flex: none; font-size: 17px; letter-spacing: -.02em; }
+.mob-title small { font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-ico { flex: none; width: 40px; height: 40px; border: 0; background: transparent; border-radius: 10px; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.mob-ico:active { background: var(--fill); }
+.mob-ico:disabled { opacity: .45; }
+.mob-pill { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--coral); background: var(--coral-tint); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.mob-boxbtn { flex: none; border: 0; background: var(--violet-tint); color: var(--violet); border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 800; white-space: nowrap; }
+.mob-boxbtn:active { background: #DCD9FB; }
+
+/* ── 공통 버튼 ─────────────────────────────────────────────────── */
+.mob-btn { height: 58px; width: 100%; border: 1.5px solid var(--line); background: #fff; color: var(--ink2); border-radius: 16px; font-size: 18px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; gap: 8px; letter-spacing: -.01em; }
+.mob-btn.primary { background: var(--coral); color: #fff; border-color: var(--coral); }
+.mob-btn.primary:active { background: var(--coral-dark); }
+.mob-btn.ghost { background: transparent; border-color: transparent; color: var(--muted); height: 48px; font-size: 15px; font-weight: 700; }
+.mob-btn:disabled { opacity: .45; }
+
+/* ── 안내 (비어 있음 · 조회 실패) ──────────────────────────────── */
+.mob-empty { padding: 36px 12px; text-align: center; color: var(--muted2); font-size: 14px; line-height: 1.6; }
+.mob-error { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 16px; border: 1.5px solid var(--red-line); border-radius: 14px; background: var(--red-tint); color: var(--coral-dark); font-size: 14px; font-weight: 600; line-height: 1.5; text-align: center; white-space: pre-line; word-break: break-word; }
+.mob-error button { flex: none; height: 40px; padding: 0 16px; border: 1.5px solid var(--red-line); border-radius: 10px; background: #fff; color: var(--coral-dark); font-size: 14px; font-weight: 800; }
+.mob-error.strip { flex: none; flex-direction: row; justify-content: space-between; margin: 0 12px 8px; padding: 8px 8px 8px 12px; font-size: 12.5px; text-align: left; }
+
+/* ═════ 처음 화면 ═════ */
+.mob-setup { flex: 1; display: flex; flex-direction: column; gap: 22px; padding: 10px 20px 0; }
+.mob-hero h1 { margin: 0; font-size: 26px; font-weight: 900; line-height: 1.2; letter-spacing: -.02em; }
+.mob-hero p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.mob-field { display: flex; flex-direction: column; gap: 8px; }
+.mob-field label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.mob-field input { height: 54px; padding: 0 16px; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font-size: 19px; font-weight: 700; color: var(--ink); outline: none; width: 100%; }
+.mob-modes { display: flex; flex-direction: column; gap: 12px; }
+.mob-mode { display: flex; align-items: center; gap: 14px; width: 100%; padding: 18px; border: 1.5px solid var(--line); background: #fff; border-radius: 18px; text-align: left; color: var(--ink); }
+.mob-mode:active { background: #FBFAF8; }
+.mob-mode .ic { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; flex: none; background: var(--coral); color: #fff; }
+.mob-mode .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mob-mode .tx b { font-size: 21px; font-weight: 900; letter-spacing: -.01em; }
+.mob-mode .tx small { font-size: 13px; color: var(--muted); font-weight: 500; line-height: 1.45; }
+.mob-mode .go { color: var(--muted2); }
+
+/* ═════ 출고 카트 목록 ═════ */
+.mob-list { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 6px 16px 24px; }
+.mob-list-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.mob-list-head b { color: var(--ink); }
+.mob-list-head .busy { font-size: 11.5px; color: var(--muted2); margin-left: 6px; }
+.mob-list-head button { border: 0; background: transparent; color: var(--coral); font-weight: 800; font-size: 13px; padding: 8px 0 8px 6px; display: inline-flex; align-items: center; gap: 2px; }
+.mob-list-head button:disabled { opacity: .45; }
+.mob-row { flex: none; width: 100%; display: flex; align-items: center; gap: 12px; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; text-align: left; color: var(--ink); }
+.mob-row:active { background: #FBFAF8; }
+.mob-row.done { opacity: .85; background: var(--green-bg); border-color: var(--green-line); }
+.mob-row .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mob-row .no { font-size: 19px; font-weight: 900; letter-spacing: .01em; word-break: break-word; }
+.mob-row.done .no { color: var(--ink2); }
+.mob-row .meta { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.mob-row .meta .qw { margin-left: 8px; padding: 1px 7px; border-radius: 7px; background: var(--fill); color: var(--ink2); font-weight: 700; }
+.mob-prog { flex: none; font-size: 14px; font-weight: 800; padding: 6px 12px; border-radius: 999px; background: var(--fill); color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.mob-prog.part { background: var(--coral-tint); color: var(--coral-dark); }
+.mob-prog.ok { background: var(--green-tint); color: var(--green-dark); font-size: 13.5px; }
+
+/* ═════ 카드 덱 (위 줄 + 진행 + 카드 + 버튼 = 화면 높이) ═════ */
+.mob-progress { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px 8px; }
+.mob-progress .bar { flex: 1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.mob-progress .bar i { display: block; height: 6px; background: var(--coral); border-radius: 999px; transition: width .25s; }
+.mob-progress .bar i.full { background: var(--green); }
+.mob-progress .txt { font-size: 12.5px; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.mob-progress .txt span { color: var(--faint); font-weight: 500; }
+.mob-progress .txt.full { color: var(--green); }
+.mob-deck { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.mob-deck::-webkit-scrollbar { display: none; }
+.mob-cardw { flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: center; scroll-snap-stop: always; padding: 0 12px; overflow: hidden; display: flex; flex-direction: column; }
+.mob-card { flex: 1; min-height: 0; background: var(--card); border: 1.5px solid var(--line); border-radius: 22px; padding: 12px 16px; display: flex; flex-direction: column; gap: 9px; overflow: hidden; position: relative; }
+.mob-card.found { background: var(--green-bg); border: 2px solid var(--green); }
+.mob-card.missing { background: var(--red-tint); border: 2px solid var(--coral-dark); }
+
+/* ── 처리 띠 ── */
+.mob-band { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 14px; padding: 9px 12px 9px 14px; color: #fff; }
+.mob-band.found { background: var(--green); }
+.mob-band.missing { background: var(--coral-dark); }
+.mob-band .l { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mob-band .l b { font-size: 16px; font-weight: 900; white-space: nowrap; }
+.mob-band .l small { min-width: 0; display: flex; flex-direction: column; font-size: 12px; font-weight: 600; line-height: 1.3; opacity: .85; }
+.mob-band .l small span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-band .r { flex: none; display: flex; gap: 6px; }
+.mob-band button { height: 34px; padding: 0 12px; border: 1.5px solid rgba(255, 255, 255, .7); background: transparent; color: #fff; border-radius: 9px; font-size: 13px; font-weight: 800; }
+
+/* ── 순번 · 위치 → 박스 ── */
+.mob-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; color: var(--muted); flex: none; }
+.mob-meta .batch { background: var(--coral-tint); color: var(--coral-dark); border-radius: 7px; padding: 2px 8px; }
+.mob-boxrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
+.mob-boxrow .arrow { flex: none; display: inline-flex; color: var(--muted2); }
+.mob-chip { display: inline-flex; align-items: center; gap: 8px; border: 0; background: var(--bg); color: var(--ink); border-radius: 12px; padding: 9px 14px; font-size: 19px; font-weight: 900; letter-spacing: .01em; white-space: nowrap; }
+.mob-chip.src { min-width: 0; background: var(--ink); color: #fff; white-space: normal; overflow-wrap: anywhere; }
+.mob-chip.pick { flex: none; }
+.mob-chip.pick:active { background: var(--line); }
+.mob-chip.none { flex: none; color: var(--muted2); font-size: 15px; font-weight: 700; }
+
+/* ── 이미지 · 상품명 ── */
+.mob-thumb { width: 100%; flex: 1 1 0; min-height: 40px; border-radius: 16px; background: var(--fill); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; overflow: hidden; color: var(--muted2); font-size: 13px; font-weight: 700; }
+.mob-thumb img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.mob-pname { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.mob-pname .nm { font-size: 16px; font-weight: 700; line-height: 1.35; word-break: break-word; }
+.mob-name-badge { display: inline-block; background: var(--blue-tint); color: var(--blue); border-radius: 6px; padding: 0 6px; font-weight: 800; white-space: nowrap; }
+.mob-name-badge.opt { white-space: normal; }
+.mob-bc { color: var(--blue); font-weight: 900; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.mob-bc.badge { align-self: flex-start; font-size: 17px; background: #EEF0F3; color: #334155; border-radius: 6px; padding: 1px 8px; }
+
+/* ── 메모 줄 (길면 3줄까지 — 출고개수가 밀려나지 않게, 전체는 눌러서) · 출고개수 ── */
+.mob-memo-line { flex: none; display: flex; align-items: flex-start; gap: 8px; text-align: left; background: var(--amber-bg); border: 1.5px solid var(--amber-line); border-radius: 12px; padding: 8px 12px; font-size: 14.5px; font-weight: 700; color: var(--amber-ink); line-height: 1.4; word-break: break-word; }
+.mob-memo-line .t { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mob-qty { display: flex; align-items: baseline; justify-content: center; gap: 10px; flex: none; }
+.mob-qty .k { font-size: 14px; font-weight: 700; color: var(--muted); }
+.mob-qty .v { font-size: 50px; font-weight: 900; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.mob-qty .u { font-size: 18px; font-weight: 800; color: var(--muted); }
+
+/* ── 완료 카드 ── */
+.mob-card.end { align-items: center; padding: 28px 20px 20px; gap: 18px; }
+.mob-ring { width: 84px; height: 84px; border-radius: 50%; background: var(--green-tint); color: var(--green); display: flex; align-items: center; justify-content: center; flex: none; }
+.mob-ring.left { background: var(--coral-tint); color: var(--coral); }
+.mob-card.end h2 { margin: 0; font-size: 24px; font-weight: 900; letter-spacing: -.02em; text-align: center; }
+.mob-card.end p { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; text-align: center; }
+.mob-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 100%; flex: none; }
+.mob-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 4px; border-radius: 14px; background: var(--bg); }
+.mob-tile .k { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mob-tile .v { font-size: 28px; font-weight: 900; line-height: 1.1; }
+.mob-tile.ok { background: var(--green-tint); }
+.mob-tile.ok .k, .mob-tile.ok .v { color: var(--green-dark); }
+.mob-tile.miss { background: var(--coral-tint); }
+.mob-tile.miss .k, .mob-tile.miss .v { color: var(--coral-dark); }
+.mob-misslist { width: 100%; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.mob-misslist .lab { font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 0 2px; }
+.mob-missrow { flex: none; width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--ink); border: 1.5px solid var(--red-line); background: var(--red-tint); border-radius: 14px; padding: 10px 12px; }
+.mob-missrow .loc { flex: none; min-width: 40px; max-width: 96px; min-height: 40px; padding: 4px 8px; border-radius: 10px; background: var(--ink); color: #fff; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 13px; font-weight: 900; overflow-wrap: anywhere; }
+.mob-missrow .b { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mob-missrow .n { font-size: 14px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-missrow .m { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 12.5px; font-weight: 800; color: var(--coral-dark); }
+.mob-missrow .m .mob-bc { font-size: 12px; }
+.mob-end-foot { margin-top: auto; width: 100%; display: flex; flex-direction: column; gap: 6px; flex: none; }
+
+/* ── 아래 버튼 — 왼쪽 절반 [메모][부족] · 오른쪽 절반 [찾음] ── */
+.mob-bottom { flex: none; display: flex; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); }
+.mob-bottom.busy { pointer-events: none; }
+.mob-bottom .half { flex: 1; display: flex; gap: 8px; min-width: 0; }
+.mob-bottom .act { flex: 1; min-width: 0; height: 64px; border-radius: 18px; font-size: 20px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: opacity .15s; }
+.mob-bottom .line { border: 2px solid var(--line); background: #fff; color: var(--ink2); font-size: 18px; }
+.mob-bottom .line:active { background: var(--fill); }
+.mob-bottom .line.has { border-color: var(--amber); background: var(--amber-bg); color: #B45309; }
+.mob-bottom .found { border: 0; background: var(--coral); color: #fff; font-size: 21px; }
+.mob-bottom .found:active { background: var(--coral-dark); }
+.mob-bottom .act.dim { opacity: .5; }
+.mob-bottom .act:disabled { opacity: .35; }
+
+/* ═════ 시트 ═════ */
+.mob-sheet-back { position: absolute; inset: 0; z-index: 56; overflow: hidden; background: rgba(23, 22, 26, .55); display: flex; align-items: flex-end; justify-content: center; }
+.mob-sheet { width: 100%; max-height: calc(100% - 16px); overflow-y: auto; background: #fff; border-radius: 22px 22px 0 0; padding: 18px 18px calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -12px 40px rgba(0, 0, 0, .25); }
+.mob-sheet h2 { margin: 0 0 4px; font-size: 19px; font-weight: 900; letter-spacing: -.02em; }
+.mob-sheet p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.mob-sheet p b { color: var(--violet); }
+.mob-sheet p .name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-sheet-row { display: flex; gap: 8px; }
+.mob-sheet-row .mob-btn { height: 54px; font-size: 17px; }
+.mob-sheet-row.short { display: grid; grid-template-columns: 1fr 1.4fr; }
+.mob-sheet-row.short .mob-btn { height: 56px; font-size: 18px; }
+
+/* ── 부족 키패드 ── */
+.mob-pad-value { display: flex; align-items: center; justify-content: center; gap: 8px; height: 58px; margin-top: 4px; border: 2px solid var(--red-ink); border-radius: 14px; background: #FFF5F3; color: var(--red-ink); font-size: 32px; font-weight: 900; line-height: 1; }
+.mob-pad-value.empty { color: #D9A39C; font-size: 20px; }
+.mob-pad-value small { font-size: 15px; font-weight: 800; color: var(--muted); }
+.mob-pad-value.shake { animation: mob-shake .25s; }
+@keyframes mob-shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.mob-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0 12px; }
+.mob-pad button { height: 48px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; font-size: 22px; font-weight: 900; color: var(--ink); }
+.mob-pad button:active { background: var(--violet-tint); }
+.mob-pad button.fn { font-size: 16px; color: var(--muted); background: #F7F7F9; }
+.mob-note { font-size: 13px; font-weight: 700; color: var(--muted); margin: -4px 2px 10px; line-height: 1.45; min-height: 18px; }
+.mob-note b { color: var(--red-ink); }
+
+/* ── 메모 ── */
+.mob-sheet textarea { width: 100%; min-height: 110px; border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 17px; font-weight: 600; color: var(--ink); outline: none; resize: none; margin-bottom: 12px; }
+.mob-sheet textarea:focus { border-color: var(--amber); box-shadow: 0 0 0 4px rgba(217, 119, 6, .12); }
+
+/* ── 출고박스 (3칸) ── */
+.mob-boxgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.mob-boxgrid button { height: 64px; border: 1.5px solid var(--line); background: #fff; border-radius: 14px; color: var(--ink2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.mob-boxgrid button b { font-size: 18px; font-weight: 900; }
+.mob-boxgrid button small { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mob-boxgrid button.cur { border-color: var(--violet); background: var(--violet-tint); color: var(--violet); }
+.mob-boxgrid button.cur small { color: #6B66C9; }
+
+/* ═════ 토스트 (시트보다 위) ═════ */
+.mob-toast { position: absolute; left: 50%; bottom: 100px; z-index: 60; width: max-content; max-width: 90%; transform: translateX(-50%) translateY(20px); background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 14px; line-height: 1.5; box-shadow: 0 8px 24px rgba(23, 22, 26, .25); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: pre-line; text-align: center; }
+.mob-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }

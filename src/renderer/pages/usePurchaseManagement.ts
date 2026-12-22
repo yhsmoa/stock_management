@@ -58,8 +58,22 @@ import {
   type PeriodSalesAgg,
 } from '../services/periodSalesService'
 import { fetchPersonalOrderQtyByBarcode } from '../services/personalOrderService'
+import {
+  buildPurchaseSnapshotRows,
+  savePurchaseSnapshot,
+  markPurchaseSnapshotSent,
+  deletePurchaseSnapshot,
+} from '../services/purchaseSnapshotService'
+import { getCurrentLabelAccount } from '../services/labelService'
 import { useLocation } from 'react-router-dom'
-import type { RgItem, RgItemData, PurchaseManagementLocationState, ProductDetailTab } from '../types/purchase'
+import {
+  NOT_ITEM_WINNER,
+  type RgItem,
+  type RgItemData,
+  type PurchaseManagementLocationState,
+  type ProductDetailTab,
+} from '../types/purchase'
+import type { OutboundRgUpdate } from '../types/outboundCart'
 
 // ── 상수 ──────────────────────────────────────────────────────
 const DEFAULT_PAGE_SIZE = 100
@@ -80,7 +94,7 @@ export type InputResetScope = 'all' | EditableField
 export const INPUT_RESET_OPTIONS: { scope: InputResetScope; label: string }[] = [
   { scope: 'all',     label: '전체' },
   { scope: 'input',   label: '입력' },
-  { scope: 'in_qty',  label: '입고' },
+  { scope: 'in_qty',  label: '출고' },
   { scope: 'out_qty', label: '반출' },
 ]
 
@@ -144,7 +158,8 @@ export const COLUMNS: Column[] = [
   // 반품 재고 — 반품 행은 Option ID 가 새로 발급돼 ID 매칭이 불가하므로
   // 상품명+옵션명으로 집계해 붙인다 (returnAggMap). 반품 보관료 열은 제거됨(2026-09-29).
   { key: 'return_qty', label: '반품',    width: '46px' },
-  { key: 'in_qty',   label: '입고',     width: '46px', editable: true, colClass: 'col-in-qty' },
+  // 출고 — 창고에서 내보낼 수량 (DB 칼럼명은 in_qty 그대로, 창고 수량을 넘지 못한다)
+  { key: 'in_qty',   label: '출고',     width: '46px', editable: true, colClass: 'col-in-qty' },
   { key: 'out_qty',  label: '반출',     width: '46px', editable: true, colClass: 'col-out-qty' },
   { key: 'note',     label: 'note',     width: '70px', editableText: true },
 ]
@@ -264,7 +279,7 @@ const getUserId = (): string | null => {
 // 메인 훅
 // ══════════════════════════════════════════════════════════════
 
-/** 다른 화면(홈 상품 랭킹 등)이 넘겨 준 검색어 — 없거나 모양이 다르면 빈 문자열 */
+/** 다른 화면(상품 랭킹 등)이 넘겨 준 검색어 — 없거나 모양이 다르면 빈 문자열 */
 const readInitialSearch = (state: unknown): string => {
   const search = (state as PurchaseManagementLocationState | null)?.search
   return typeof search === 'string' ? search.trim() : ''
@@ -362,7 +377,7 @@ export function usePurchaseManagement() {
   /* ── 창고 재고 (barcode → si_stocks.qty 합산) ──────────── */
   const [warehouseQtyMap, setWarehouseQtyMap] = useState<Map<string, number>>(new Map())
 
-  /* ── 필터 (입력(input) / 주문(order_qty) / 입고 / 반출 / C.재고 / 개인 / NO 바코드 / 📌 노트) ─ */
+  /* ── 필터 (입력(input) / 주문(order_qty) / 출고(in_qty) / 반출 / C.재고 / 개인 / NO 바코드 / 📌 노트) ─ */
   type FilterKey = 'input' | 'order' | 'in_qty' | 'out_qty' | 'c_stock' | 'personal' | 'no_barcode' | 'note'
   const [activeFilter, setActiveFilter] = useState<FilterKey | null>(null)
 
@@ -1379,7 +1394,9 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     })
     dbOriginalNotesRef.current.delete(itemId)
     try {
-      await supabase.from('si_rg_items').update({ note: val }).eq('id', itemId)
+      // supabase 는 실패해도 throw 하지 않는다 — 응답의 error 를 확인한다
+      const { error } = await supabase.from('si_rg_items').update({ note: val }).eq('id', itemId)
+      if (error) throw error
     } catch (e) {
       console.error('[saveDetailNote] 실패:', e)
       alert('비고 저장에 실패했습니다.')
@@ -1417,7 +1434,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     const trimmed = draft.trim()
     let newValue = trimmed === '' ? null : Number(trimmed)
 
-    // ── 입고 필드 상한 검증: 창고 수량을 초과할 수 없음 ──
+    // ── 출고(in_qty) 필드 상한 검증: 창고 수량을 초과할 수 없음 ──
     //   items/warehouseQtyMap 을 ref 로 읽어 콜백 identity 를 고정한다
     //   (매 렌더마다 바뀌면 메모된 행이 전부 다시 그려진다)
     if (field === 'in_qty' && newValue != null && newValue > 0) {
@@ -1427,7 +1444,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
         : 0
 
       if (newValue > maxQty) {
-        alert(`입고 수량은 창고 수량(${maxQty.toLocaleString()})을 초과할 수 없습니다.`)
+        alert(`출고 수량은 창고 수량(${maxQty.toLocaleString()})을 초과할 수 없습니다.`)
         newValue = maxQty > 0 ? maxQty : null
       }
     }
@@ -1500,33 +1517,105 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     setSaving(true)
     try {
       const BATCH = 50
+      const savedEdits: typeof pendingEdits = new Map()
+      const savedNotes: typeof pendingNotes = new Map()
 
       // ── 숫자 필드 (input/in_qty/out_qty) ──
       const entries = Array.from(pendingEdits.entries())
       for (let i = 0; i < entries.length; i += BATCH) {
         const batch = entries.slice(i, i + BATCH)
-        await Promise.all(
+        const responses = await Promise.all(
           batch.map(([id, changes]) =>
-            supabase.from('si_rg_items').update(changes).eq('id', id),
+            supabase.from('si_rg_items').update(changes).eq('id', id).select('id'),
           ),
         )
+        responses.forEach(({ data, error }, idx) => {
+          const [id, changes] = batch[idx]
+          // 0행 수정(그사이 지워진 행)도 실패다
+          if (error || !data?.length) console.error('[저장] 수량 저장 실패:', id, error ?? '고친 행 없음')
+          else savedEdits.set(id, changes)
+        })
       }
 
       // ── 노트 (문자열) ──
       const noteEntries = Array.from(pendingNotes.entries())
       for (let i = 0; i < noteEntries.length; i += BATCH) {
         const batch = noteEntries.slice(i, i + BATCH)
-        await Promise.all(
+        const responses = await Promise.all(
           batch.map(([id, note]) =>
-            supabase.from('si_rg_items').update({ note }).eq('id', id),
+            supabase.from('si_rg_items').update({ note }).eq('id', id).select('id'),
           ),
         )
+        responses.forEach(({ data, error }, idx) => {
+          const [id, note] = batch[idx]
+          if (error || !data?.length) console.error('[저장] 노트 저장 실패:', id, error ?? '고친 행 없음')
+          else savedNotes.set(id, note)
+        })
       }
 
-      setPendingEdits(new Map())
-      dbOriginalsRef.current.clear()
-      setPendingNotes(new Map())
-      dbOriginalNotesRef.current.clear()
+      // ── 저장된 값만 편집 기록에서 지운다 (실패한 행은 남겨 다시 [저장] 할 수 있게) ──
+      //   저장하는 동안 다시 고친 칸은 지금 값을 편집 기록으로, 방금 저장한 값을 DB 원본으로 둔다
+      const rowById = new Map(itemsRef.current.map((it) => [it.id, it]))
+      const nextOriginals = new Map(dbOriginalsRef.current)
+      const reEdited = new Map<string, Partial<Record<EditableField, number | null>>>()
+      savedEdits.forEach((changes, id) => {
+        const row = rowById.get(id)
+        const originals = { ...nextOriginals.get(id) }
+        const again: Partial<Record<EditableField, number | null>> = {}
+        for (const field of Object.keys(changes) as EditableField[]) {
+          const savedValue = changes[field] ?? null
+          const current = row ? row[field] ?? null : savedValue
+          if (Object.is(current, savedValue)) {
+            delete originals[field]
+          } else {
+            originals[field] = savedValue
+            again[field] = current
+          }
+        }
+        if (Object.keys(originals).length > 0) nextOriginals.set(id, originals)
+        else nextOriginals.delete(id)
+        reEdited.set(id, again)
+      })
+      dbOriginalsRef.current = nextOriginals
+      setPendingEdits((prev) => {
+        const next = new Map(prev)
+        savedEdits.forEach((changes, id) => {
+          const entry = { ...next.get(id) }
+          for (const field of Object.keys(changes) as EditableField[]) delete entry[field]
+          const merged = { ...entry, ...reEdited.get(id) }
+          if (Object.keys(merged).length > 0) next.set(id, merged)
+          else next.delete(id)
+        })
+        return next
+      })
+
+      const reEditedNotes = new Map<string, string | null>()
+      savedNotes.forEach((note, id) => {
+        const row = rowById.get(id)
+        const current = row ? row.note ?? null : note
+        if (current === note) {
+          dbOriginalNotesRef.current.delete(id)
+        } else {
+          dbOriginalNotesRef.current.set(id, note)
+          reEditedNotes.set(id, current)
+        }
+      })
+      setPendingNotes((prev) => {
+        const next = new Map(prev)
+        savedNotes.forEach((_, id) => next.delete(id))
+        reEditedNotes.forEach((note, id) => next.set(id, note))
+        return next
+      })
+
+      const failedEdits = entries.length - savedEdits.size
+      const failedNotes = noteEntries.length - savedNotes.size
+      if (failedEdits + failedNotes > 0) {
+        alert(
+          `저장하지 못한 행이 있습니다 (수량 ${failedEdits}건 · 노트 ${failedNotes}건).\n`
+          + '저장하지 못한 값은 화면에 남아 있습니다 — 다시 [저장] 해 주세요.',
+        )
+        return false
+      }
       return true
     } catch (err) {
       console.error('[저장] 실패:', err)
@@ -1537,7 +1626,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     }
   }
 
-  // ── 입력 열 초기화 (범위: 전체 / 입력 / 입고 / 반출, user_id 기준 — 화면 필터와 무관) ──
+  // ── 입력 열 초기화 (범위: 전체 / 입력 / 출고 / 반출, user_id 기준 — 화면 필터와 무관) ──
   //   고른 칼럼만 비우고, 저장 전 편집 중이던 값도 그 칼럼 것만 버린다.
   const handleResetInputs = async (scope: InputResetScope) => {
     const userId = getUserId()
@@ -1545,7 +1634,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
 
     const fields = fieldsOfResetScope(scope)
     const target = scope === 'all'
-      ? '입력 · 입고 · 반출'
+      ? '입력 · 출고 · 반출'
       : INPUT_RESET_OPTIONS.find((o) => o.scope === scope)!.label
     if (!confirm(`계정 전체 상품의 [${target}] 값을 초기화하시겠습니까?\n되돌릴 수 없습니다.`)) return
 
@@ -1569,6 +1658,15 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
       setResettingInputs(false)
     }
   }
+
+  // ── 출고 카트 저장 뒤 화면의 출고 수량 맞추기 ─────────────────
+  //   DB 는 si_outbound_cart_add 가 이미 고쳤다 — 여기서는 화면 값만 같게 한다.
+  const applyInQtyUpdates = useCallback((updates: readonly OutboundRgUpdate[]) => {
+    const inQtyById = new Map(updates.map((u) => [u.id, u.in_qty]))
+    setItems((prev) => prev.map((item) => (
+      item.id && inQtyById.has(item.id) ? { ...item, in_qty: inQtyById.get(item.id) ?? null } : item
+    )))
+  }, [])
 
   // ══════════════════════════════════════════════════════════════
   // 클립보드 복사 (구글 시트 TSV)
@@ -1751,7 +1849,8 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
   // [주문 전송] — ft_carts + ft_cart_items 일괄 생성
   //   대상: [복사] 와 동일하게 filteredItems 중 input>0 인 행
   //   흐름: 1) 사전 검증 + 미저장 가드 → CartSelectModal 오픈
-  //         2) 모달 [저장] → 실제 전송 (sendPurchaseOrdersPre)
+  //         2) 모달 [저장] → 학습용 스냅샷 저장 (purchaseSnapshotService)
+  //         3) 실제 전송 (sendPurchaseOrdersPre) → 스냅샷에 전송 기록 / 실패면 스냅샷 삭제
   // ══════════════════════════════════════════════════════════════
 
   const [orderSending, setOrderSending] = useState(false)
@@ -1800,17 +1899,73 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
       alert('전송할 행이 없습니다.')
       return
     }
-    const orderUserId = await getOrderUserId()
-    if (!orderUserId) {
-      alert('로그인 사용자의 order_user_id 가 없습니다. 관리자에게 문의하세요.')
+    const account = getCurrentLabelAccount()
+    if (!account) {
+      alert('사용자 정보를 찾을 수 없습니다. 다시 로그인해주세요.')
       return
     }
 
     setOrderSending(true)
     try {
-      const { count, cartName } = await sendPurchaseOrdersPre(targets, orderUserId, target)
+      const orderUserId = await getOrderUserId()
+      if (!orderUserId) {
+        alert('로그인 사용자의 order_user_id 가 없습니다. 관리자에게 문의하세요.')
+        return
+      }
+
+      // ── ① 학습용 스냅샷 — 저장하지 못하면 보내지 않는다 ──
+      const snapshotId = crypto.randomUUID()
+      try {
+        await savePurchaseSnapshot(buildPurchaseSnapshotRows(
+          items,
+          targets,
+          {
+            itemDataMap,
+            warehouseQtyMap,
+            personalOrderQtyMap,
+            periodSalesMap,
+            viewsDataMap,
+            recentViewDates,
+            returnQtyOf: (item) =>
+              returnAggMap.get(makeReturnKey(item.seller_product_name, item.option_name))?.qty,
+          },
+          {
+            snapshotId,
+            userId: account.id,
+            username: account.username,
+            cartName: target.mode === 'new'
+              ? target.cartName.trim()
+              : carts.find((c) => c.id === target.cartId)?.cart_name ?? null,
+          },
+        ))
+      } catch (err: any) {
+        console.error('[학습용 스냅샷] 저장 실패:', err)
+        alert(`학습용 스냅샷 저장에 실패해 장바구니로 보내지 않았습니다.\n${err.message}`)
+        return
+      }
+
+      // ── ② 장바구니 전송 ──
+      let sent: Awaited<ReturnType<typeof sendPurchaseOrdersPre>>
+      try {
+        sent = await sendPurchaseOrdersPre(targets, orderUserId, target)
+      } catch (err) {
+        await deletePurchaseSnapshot(snapshotId, account.id).catch((e) => {
+          // 남아도 cart_sent = false 라 학습에 쓰이지 않는다
+          console.error('[학습용 스냅샷] 전송 실패 후 삭제 실패:', e)
+        })
+        throw err
+      }
+
+      // ── ③ 스냅샷에 전송 기록 (실패해도 전송은 끝난 것) ──
+      const lines = [`${sent.count}건 전송 완료 (${sent.cartName})`]
+      try {
+        await markPurchaseSnapshotSent(snapshotId, account.id, sent.cartId, sent.cartName)
+      } catch (err) {
+        console.error(`[학습용 스냅샷] 전송 기록 실패 (snapshot_id ${snapshotId}):`, err)
+        lines.push('학습용 스냅샷에 전송 기록을 남기지 못했습니다. (장바구니 전송은 정상)')
+      }
       setOrderSendModalOpen(false)
-      alert(`${count}건 전송 완료 (${cartName})`)
+      alert(lines.join('\n'))
     } catch (err: any) {
       console.error('[주문 전송] 실패:', err)
       alert(`주문 전송 실패: ${err.message}`)
@@ -1818,7 +1973,10 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     } finally {
       setOrderSending(false)
     }
-  }, [filteredItems])
+  }, [
+    filteredItems, items, carts, itemDataMap, warehouseQtyMap, personalOrderQtyMap,
+    periodSalesMap, viewsDataMap, recentViewDates, returnAggMap,
+  ])
 
   // ══════════════════════════════════════════════════════════════
   // 상품 상세 패널
@@ -2108,7 +2266,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
   )
 
   const isNotItemWinner = useCallback(
-    (item: RgItem): boolean => getItemData(item)?.item_winner === '아이템위너 아님',
+    (item: RgItem): boolean => getItemData(item)?.item_winner === NOT_ITEM_WINNER,
     [getItemData],
   )
 
@@ -2220,6 +2378,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
     handleSaveInputs,
     resettingInputs,
     handleResetInputs,
+    applyInQtyUpdates,
 
     // 클립보드 복사 (구글 시트 TSV)
     copying,

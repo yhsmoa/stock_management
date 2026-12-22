@@ -61,6 +61,6 @@ export const SHIPMENT_TABLE_HEADERS = [
   { key: 'option_name',         label: '옵션명',      width: '13%' },
   { key: 'shipmentQty',         label: '요청개수',    width: '7%'  },
   { key: 'coupangShipmentSize', label: '쿠팡사이즈',  width: '9%'  },
-  { key: 'processing',          label: '처리',        width: '33%' },
+  { key: 'processing',          label: '위치 · 스캔', width: '33%' },
   { key: 'scannedTotal',        label: '개수',        width: '8%'  },
 ] as const

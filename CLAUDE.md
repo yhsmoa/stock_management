@@ -47,7 +47,7 @@ When adding or changing a Coupang endpoint, update **both** files. Per-user keys
 ### Supabase data model
 All tables share the `si_` prefix and are queried via `@supabase/supabase-js` with anon key from `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`. Tables actually used by the code:
 
-`si_users`, `si_stocks`, `si_coupang_items`, `si_coupang_returns`, `si_q_barcode`, `si_rg_items`, `si_rg_item_data`, `si_rg_views`, `si_shipment_list`, `si_shipment_scan`.
+`si_users`, `si_stocks`, `si_coupang_items`, `si_coupang_returns`, `si_q_barcode`, `si_rg_items`, `si_rg_item_data`, `si_rg_views`, `si_shipment_list`, `si_shipment_scan`, `si_purchase_training_snapshots`, `si_outbound_carts`, `si_outbound_cart_items`.
 
 Most tables are keyed by `user_id` (= `si_users.id` UUID) so data is partitioned per logged-in user. Large reads page through in 1000-row batches (`.range(from, from+999)` in a loop) — see `fetchCoupangItems` for the canonical pattern.
 
@@ -180,16 +180,48 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **[리셋]·[업데이트]** = 상품 목록 API → `syncRgItemsFromList`(`purchaseService.ts`). 옵션 ID(`vendor_item_id`)로 맞춰 **목록 칼럼만** 고친다(`LIST_SYNC_COLUMNS`: 등록상품 ID·노출상품 ID·상태·상품명·판매시작·옵션명·등록옵션 ID). 리셋은 여기에 더해 목록에 없는 옵션을 지운다(저장 실패가 있으면 지우기를 건너뜀). 예전처럼 계정 행을 통째로 지우고 다시 넣으면 직접 입력값이 사라지니 그렇게 되돌리지 않는다.
 - **갱신은 id 기준 upsert** — 한 배치의 행은 칼럼 구성이 같아야 한다(빠진 칼럼은 PostgREST 가 null 로 덮는다). 목록 값이 null 이면 기존 값을 유지.
 - **승인 전 옵션은 옵션 ID 가 없다** — 예전 코드가 `String(null)` 로 `'null'` 글자를 저장했다(2026-10-08 DB 40행 정리). ID 는 `idString()` 으로만 만들고, 병합 키도 `'null'` 을 '없음'으로 본다. 키로 쓰면 승인 전 옵션들이 한 옵션으로 묶여 서로 다른 상품 값으로 덮인다.
+- **[저장]** (`handleSaveInputs`) 은 행마다 응답을 확인한다 — 오류 · 0행 수정은 실패로 세어 건수를 알리고 `false` 를 돌려준다(이탈 가드가 이동하지 않는다). 저장된 값만 편집 기록에서 지우고 실패한 행은 남아 다시 [저장] 할 수 있다.
 - **[바코드 동기화]** = 상세 API(초당 5건). 바코드나 이미지가 빈 행이 대상이고, 바코드(비어 있을 때만)·대표 이미지·판매가·사이즈·노출상품명·SKU 를 한 번에 채운다(`fetchDetailsFromApi`). 목록 API 에는 이 값들이 없다.
 - **노출상품 ID** = `si_rg_items.product_id` ← 목록 API `productId`(승인된 상품만). 상세 API 응답에는 없다. 재고 SKU 엑셀의 'Inventory ID'(`si_rg_item_data.item_id`)는 **등록상품 ID** 다. `si_coupang_items.product_id` 도 일부 행이 칸이 밀려 있어 믿을 수 없다. 상세 패널의 쿠팡 링크는 `product_id` 가 있을 때만 보인다.
 - **상세 패널 [주문상황] 탭 (2026-11-17)**: 상세 패널(`ProductDetailPanel`)이 [상품 상세] · [주문상황] 두 탭이다. 상품정보 칸은 상세 탭, 값이 있는 '주문' 열 칸은 주문상황 탭으로 연다(열 정의 `opensOrderStatus`). 주문상황은 주문 DB 에서 그 행의 `barcode`(DB 값 — '주문' 열과 같은 키)로 `ft_order_items` 대표행(set_seq 1/null)과 입고 · 취소 · 포장 · 출고 기록을 읽어 줄마다 단계(입고 대기 › 일부 입고 › 입고완료 › 포장완료 › 출고완료 / 취소)를 보여 준다 — `services/productOrderStatusService.ts`(`deriveOrderLineStage` 순수 함수) · `components/purchase/useProductOrderStatus.ts` · `ProductOrderStatusTab.tsx`. 정의는 `fetchOrderDelta` 와 같다(취소 = CANCEL+RETURN, 출고 = PACKED 중 shipment_id 배정). 탭의 '들어올 수량'은 모든 유형 · 출고일 미체크 기준이라 [주문] 조건을 고른 '주문' 열과 다를 수 있다. 탭이 처음 보일 때만 받고, 패널을 닫으면 버린다.
 - **API 로 엑셀을 대체하지 않은 이유**: 로켓창고 재고 API·로켓그로스 주문 API 는 분당 50회 제한에 페이지 크기가 문서에 없다. 재고 API 는 주문가능수량·30일 판매수량만 주고(7일·아이템위너·입고예정·보관료·재고기간·반품 없음), 주문 API 는 판매자배송을 주지 않아 재고 SKU·기간판매량 엑셀이 계속 필요하다.
 
-### 홈 — 상품 랭킹 (2026-10-02)
-`/`(예전 '공지사항')는 로켓그로스 사입 화면의 값을 **상품(seller_product_id) 단위로 합쳐** 1~10위를 보여 준다.
-- **구조**: `services/productRankingService.ts`(조회 + `buildProductRanking`) · `pages/useProductRanking.ts` · `components/home/ProductRankingCards.tsx`(한 줄 5장) · `pages/Index.tsx`.
+### 사입관리 — 학습용 스냅샷 (2026-12-22)
+[처리] › 주문 › 장바구니로 보내기 **직전**의 사입 화면 값을 `si_purchase_training_snapshots` 에 남긴다("이런 숫자일 때 몇 개를 주문했다" — 나중에 학습용). 칼럼 · 규칙의 단일 기준은 `docs/sql/2026-12-22_si_purchase_training_snapshots.sql`.
+- **구조**: `services/purchaseSnapshotService.ts`(`buildPurchaseSnapshotRows` 순수 함수 · 저장 · 전송 기록 · 삭제), 흐름은 `usePurchaseManagement.handleConfirmOrderSend`.
+- **담는 행**: 전송 1회 = `snapshot_id` 하나. 보내는 행(`is_ordered=true`) + 같은 등록상품의 나머지 옵션 전부(`false`, 화면 필터와 무관). 등록상품 ID 가 빈 행은 그 행만. 스냅샷과 전송은 같은 `targets` 배열을 쓴다.
+- **순서**: ① 스냅샷 저장(`cart_sent=false`, 500건씩 — 중간 실패면 넣은 행을 지움). 실패하면 **장바구니로 보내지 않는다** ② 전송 ③ 성공 → `cart_sent=true` · `cart_id` · `cart_name`(이 기록이 실패해도 전송은 끝난 것 — 알림에 한 줄) / 전송 실패 → 스냅샷 삭제. 뒷정리까지 실패하면 `false` 인 행이 남으므로 **학습에는 `cart_sent=true` 만** 쓴다.
+- **값은 `renderCell` 과 같은 출처**다 — 사입관리의 열 계산을 바꾸면 `buildPurchaseSnapshotRows` 도 같이 고친다. 화면은 0 과 없음을 모두 빈칸으로 그리지만 스냅샷은 자료 없음 = null, 0 = 0. 창고 · 개인 · 기간 자료는 조회에 실패해도 화면이 뜨므로 그때는 null 로 남는다. 저장하지 않은 편집값도 화면에 보이는 그대로 들어간다.
+
+### 출고 카트 (2026-12-22)
+사입관리의 '출고'(`si_rg_items.in_qty`) 수량을 재고 위치에 배정해 카트에 담고, 창고에서 찾은 뒤 재고를 차감한다. 표 `si_outbound_carts` · `si_outbound_cart_items`(한 줄 = 바코드 × 위치), 함수 `si_outbound_cart_add` · `si_outbound_cart_deduct`. 규칙의 단일 기준은 `docs/sql/2026-12-22_si_outbound_carts.sql`.
+- **구조**: 타입 `types/outboundCart.ts` · 규칙(순수 함수) `services/outboundCartRules.ts` · DB `services/outboundCartService.ts`(출고리스트 · 모바일 화면도 이것을 쓴다) · 사입 화면 `components/purchase/useOutboundCart.ts` + `OutboundAllocModal.tsx`.
+- **사입 화면 흐름**: [처리] › 출고 → 재고 · 예약 · OPEN 카트를 새로 읽어 배정 → 큰 모달에서 위치별 배정 확인 → 카트 선택(기존 OPEN / NEW) → [저장]. 대상은 [장바구니] 처럼 지금 필터된 행 중 출고 > 0. 저장 안 한 편집(입력 · 노트)이 있으면 시작하지 않는다 — DB 함수가 `in_qty` 를 직접 고치기 때문이다.
+- **배정 규칙**: 같은 바코드의 행은 한 요청으로 합치고, `재고 − 예약` 을 위치 순(숫자 크기대로)으로 채운다. 바코드 없는 행은 제외. 부족 · 제외가 있으면 확인 체크를 해야 저장된다. 배정된 만큼만 `in_qty` 에서 빠지고(전부면 null) 부족분은 '출고' 칸에 남는다 — 화면은 `applyInQtyUpdates` 로 같은 값을 쓴다.
+- **예약 = 차감 수량**(`reservedQtyOf` · `deductQtyOf`): 없음(NONE) 0 · 부족(SHORT) 찾은 수량 · 대기와 찾음(FOUND)은 배정 수량 전부. SQL 두 함수와 같은 식이라 한쪽만 고치지 않는다. 카트에 담아도 `si_stocks` 는 줄지 않으므로 사입관리 '창고' 열은 예약을 빼지 않은 값이다.
+- **DB 가 다시 확인한다**: 저장할 때 줄마다 `재고 − 예약` 을 다시 보고, 그사이 바뀌었으면 전체를 거절한다 → 모달의 [다시 배정]. 차감도 한 트랜잭션 · 한 번만. 재고 이동 · 담기 · 차감은 같은 계정에서 한 번에 하나씩 돈다.
+- **오류 구분** (`services/outboundCartErrors.ts` — 문구가 아니라 클래스로 가른다): `OutboundCartChangedError` = 줄 · 카트가 그사이 바뀌어 고치지 못함(다시 읽기), `OutboundCartUnknownResultError` = 담기 · 차감의 응답을 못 받음(반영됐을 수 있어 **그대로 다시 보내지 않는다** — 모달도 저장을 막는다), `OutboundCartNetworkError` = 조회 · 줄 고치기가 서버에 닿지 못함(같은 값으로 다시 보내도 된다 — 모바일이 재시도에 쓴다), 그 밖의 Error 는 DB 가 거절한 것이라 바뀐 것이 없다.
+- **출고리스트 화면** (`/shipment-list`): [리스트 추가] 왼쪽 드롭다운 = '직접 리스트'(기본 — `si_shipment_list` + `si_shipment_scan` 스캔 3단계, 예전 그대로) + 이 계정의 카트 전부(최신순 · 처리 n/줄 m · 차감 완료). 상태 · 동작 `pages/useShipmentCart.ts`, 드롭다운 · 안내 줄 · 요약 `components/shipment/OutboundCartBoard.tsx`, 표 `OutboundCartTable.tsx`.
+  - **직접 리스트와는 서로 다른 데이터다** — 카트를 고르면 스캔 3단계를 숨기고 리스트 추가 · 저장 · 초기화 · 스캔기록 · 스캔 저장을 잠근다. 직접 리스트에 저장 안 한 줄 · 스캔은 화면에 남아 있어 돌아오면 그대로다. 직접 리스트의 스캔은 재고를 차감하지 않는다.
+  - **열**: 바코드 · 상품명(메모 📝) · 옵션명 · 요청개수(`alloc_qty`) · 쿠팡사이즈 · 위치 · 개수(차감 전 `picked_qty`, 대기면 빈칸 / 차감 후 `deducted_qty`) · 처리(대기 · 찾음 · 부족 n/m · 없음, 차감 뒤에는 '차감 완료' + 원래 상태) · 출고박스(`box_no`) · 삭제(OPEN 만). 순서는 `line_seq`. 직접 리스트 표의 옛 '처리' 열은 '위치 · 스캔' 으로 이름을 바꿨다.
+  - **[재고 차감]**([스캔 저장] 오른쪽) = 카트 전체를 한 번만. 누르면 카트를 **다시 읽은 뒤** 차감될 수량 · 대기 줄 수를 확인창에 보여 준다. 거절이면 DB 문구 그대로, 응답을 못 받으면 '반영됐을 수 있음' 안내 — 어느 쪽이든 다시 읽고 자동 재시도는 하지 않는다. 결과 · 오류는 토스트가 아니라 닫을 때까지 남는 안내 줄에 나온다.
+  - **재고 부족 미리 보기**: 차감 전 카트는 줄과 함께 지금 재고를 읽어(`fetchOutboundCartStock`) 모자란 줄을 전부 표시한다(위치 아래 `재고 부족 · 재고 n` · 요약 'k줄'). 판정 `findStockShortages` 는 `si_outbound_cart_deduct` 와 같은 식 — `line_seq` 순으로 차례로 빼고 다른 카트의 예약은 보지 않는다(한쪽만 고치지 않는다). 부족 줄이 있으면 [재고 차감] 은 DB 로 보내지 않고 모자란 줄 전체를 나열한다. 재고 조회만 실패하면 막지 않는다(DB 가 최종 판정).
+  - 카트 · 줄 삭제는 차감 전에만 되고 예약이 풀린다. 사입 화면의 '출고' 수량(`in_qty`)은 **되돌아오지 않는다**. 고른 카트가 그사이 지워졌으면 안내 후 직접 리스트로 돌아간다.
+
+### 모바일 출고리스트 (2026-12-22)
+`/mobile`(사이드 메뉴 맨 아래 '모바일')은 폰 전용 화면이다 — **Layout(사이드바) 밖**의 라우트이고 `ProtectedRoute` 로 감싼다. 처음(작업 고르기) → 출고 카트 목록(차감 전만) → 위치 순 카드 덱. 모양 · 흐름의 원본은 immongRK_scan 의 `mobileInbound.html`(코드는 공유하지 않는다 — 입고코드 휠 · 위치이동 · 카메라 · 박스 크기/이동 · 소리는 옮기지 않았다).
+- **구조**: 규칙(순수 함수) `services/mobileOutboundRules.ts` · 상태 · 저장 `pages/useMobileOutbound.ts` · 화면 `pages/Mobile.tsx`(전환만) + `components/mobile/*` · 스타일 `pages/Mobile.css`(.mob-, 색은 `.mob-root` 의 CSS 변수). DB 는 `services/outboundCartService.ts` 만 쓴다. 작업을 늘릴 때는 `MobileHome` 에 버튼, 훅의 `MobileScreen` 에 화면을 더한다.
+- **카드** = 카트의 줄 1개(바코드 × 위치), 순서는 `compareLocation` → `line_seq`. [찾음] = 배정 수량 전부, [부족] = 키패드로 0 ~ 배정(0 = 없음, 배정과 같으면 찾음), [취소] = 대기로(박스까지 비움). 저장되면 뒤쪽의 다음 미처리 카드로, 없으면 완료 카드로 간다. 결과는 출고리스트의 처리 · 개수 · 출고박스 열에 그대로 보인다.
+- **출고박스**: 번호는 1, 2, 3 … 한 줄 = 박스 하나(`box_no`). 지금 담는 박스는 카트마다 이 폰에 기억(localStorage `mobile_outbound_box_v1:<계정 id>`, 차감 · 삭제된 카트는 목록을 읽을 때 정리). 처음 값은 그 카트에서 쓴 최대 번호(없으면 1). 없음 줄은 박스가 null 이고, 이미 박스가 있는 줄의 수량을 고치면 그 박스를 유지한다(`boxNoForMark`). 처리한 카드의 📦 칩은 그 줄만, 제목의 📦 는 지금 담는 박스를 바꾼다.
+- **저장**: 처리 · 박스는 화면을 먼저 바꾸고 실패하면 되돌린다. 메모는 저장된 뒤에 바꾼다(실패해도 쓴 글이 남게). 한 번에 하나만 저장한다. `OutboundCartNetworkError` 는 같은 값으로 2번 더 보내고(같은 값을 다시 써도 결과가 같다), 그래도 안 되면 줄을 다시 읽어 실제로 저장됐는지 본다. `OutboundCartChangedError` 면 덱을 다시 읽고, 카트가 차감 완료 · 삭제됐으면 목록으로 돌아간다. 담기 · 차감에는 이 재시도를 쓰지 않는다.
+- **조회**: 요청 번호로만 반영한다. 진행 중인 저장이 끝난 뒤에 읽고, 읽는 도중 저장을 시작하면 그 조회는 버린다(저장 전 값이 덮지 않게). 다시 읽어도 보던 줄(id)의 카드에 머문다.
+- **주의**: 두 폰이 같은 줄을 처리하면 나중 저장이 이긴다(배정 수량만 확인하고 직전 처리 상태는 보지 않는다). 폰의 뒤로 가기는 `/mobile` 자체를 벗어난다.
+
+### 홈 · 상품 랭킹 (2026-10-02)
+2026-12-22 부터 `/` 는 '안녕하세요' 한 줄만 보여 주는 홈(`pages/Index.tsx`)이고, 상품 랭킹은 `/ranking`(운영 › 상품 랭킹, `pages/ProductRanking.tsx`)이다. 랭킹은 로켓그로스 사입 화면의 값을 **상품(seller_product_id) 단위로 합쳐** 1~10위를 보여 준다.
+- **구조**: `services/productRankingService.ts`(조회 + `buildProductRanking`) · `pages/useProductRanking.ts` · `components/home/ProductRankingCards.tsx`(한 줄 5장) · `pages/ProductRanking.tsx`.
 - **보관(하루)**: 계산이 끝난 순위표(기준 넷 × 20위)와 이미지 주소를 localStorage `home_ranking_cache_v1` 에 둔다(`services/productRankingCache.ts`). 같은 계정 · 24시간 이내면 조회 없이 그대로 보여 주고, 지났거나 [새로고침] 을 누르면 새로 받는다. 원천 수만 행은 용량 때문에 보관하지 않는다. 보관 모양을 바꾸면 키의 버전을 올린다.
-- **레이아웃**: `Layout` 의 `<main>` 이 `overflow: hidden` 이라 `Index` 가 직접 스크롤 영역(100vh)이다. 본문 래퍼가 `container-type: size` 이고 카드 줄 높이를 `100cqh` 로 잡아 두 줄이 한 화면에 꼭 맞는다(최소 330px). 이미지는 남는 높이만큼만, 원본(230px) 이내로 그린다.
+- **레이아웃**: `Layout` 의 `<main>` 이 `overflow: hidden` 이라 `ProductRanking` 이 직접 스크롤 영역(100vh)이다. 본문 래퍼가 `container-type: size` 이고 카드 줄 높이를 `100cqh` 로 잡아 두 줄이 한 화면에 꼭 맞는다(최소 330px). 이미지는 남는 높이만큼만, 원본(230px) 이내로 그린다.
 - **[더보기]**: 처음 1~10위(`RANKING_SIZE`), 누르면 20위(`RANKING_MAX_SIZE`)까지. 이미지는 펼쳐진 순위 것만 받는다.
 - **카드 클릭**: `/purchase-management` 로 가면서 `location.state.search`(`PurchaseManagementLocationState`)에 상품명을 넘기고, `usePurchaseManagement` 가 그 값을 검색어 초깃값으로 쓴다. 상품명에 콤마·탭이 있으면 사입관리 검색이 여러 검색어로 쪼개므로 그때는 상품 ID 를 넘긴다.
 - **카드의 값**: 개인 · 기간 · 7일 · 30일 │ 🛒 · 주문 · C.in · 창고 + 합계(뒤의 넷을 더한 값). 순위 기준은 앞의 넷 중 하나(기본 7일 · 이 브라우저에 기억 `home_ranking_basis`).
@@ -197,7 +229,7 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **쿠팡 별점**: 순위 숫자 옆 `⭐ 4.5 (338)`. 이 앱에는 별점을 받아 오는 경로가 없어서(쿠팡 Open API 에 없음), 아이엠몽 로켓 앱(immongRK_scan)이 Wing 광고센터에서 수집해 둔 `rk_coupang_info`(같은 DB)를 **노출상품 ID** 로 빌려 쓴다 — `si_rg_items.vendor_item_id → si_coupang_items.option_id → product_id → rk_coupang_info.product_id` (`fetchProductRatings`). 로켓 앱이 수집한 상품과 노출상품 ID 가 겹치는 상품에만 나온다(계정에 따라 0건일 수 있음). 이미지처럼 순위가 뜬 뒤에 받고 하루 보관본에 같이 둔다.
 - **사입관리와 같은 규칙이어야 한다** — 비활성(`NOT_AVAILABLE`) 옵션 제외, 기준 값 0 인 상품 제외, 동점은 상품명. 사입관리의 열 계산(`renderCell`)이나 [상품기준] 합산을 바꾸면 여기도 같이 본다.
 - **합칠 때 한 번씩만 더한다**: 개인·창고는 바코드 기준, 기간·7일·30일·C.in 은 옵션 ID 기준 값이라 한 상품 안에서 같은 키가 두 번 나오면 중복으로 더하지 않는다. 🛒·주문은 행에 저장된 값이라 행마다 더한다.
-- **필요한 열만 받는다** (`select *` 아님) — 계정당 si_rg_items 1.6만 · si_rg_item_data 2.3만 행이라 홈 진입마다 전부 받으면 무겁다. 가장 큰 계정 기준 전체 로드 약 1.7초(실측).
+- **필요한 열만 받는다** (`select *` 아님) — 계정당 si_rg_items 1.6만 · si_rg_item_data 2.3만 행이라 화면 진입마다 전부 받으면 무겁다. 가장 큰 계정 기준 전체 로드 약 1.7초(실측).
 - 창고 재고 조회(`fetchWarehouseQtyByBarcode`)는 `usePurchaseManagement` 안의 인라인 함수와 같은 일을 한다 — 그쪽은 아직 훅 안에 있다(중복). 합칠 때는 이 서비스 것을 쓰게 하면 된다.
 
 ### 개인주문 — 표 정리 · [배송준비] 송장 등록 · 분리배송 (2026-11-11)

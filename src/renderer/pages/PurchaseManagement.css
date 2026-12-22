@@ -530,7 +530,7 @@
   background-color: #FFFDE7;
 }
 
-/* ── 입고 열 (연파랑 배경) ───────────────────────────────────── */
+/* ── 출고 열 (in_qty, 연파랑 배경) ───────────────────────────────────── */
 .purchase-table th.col-in-qty,
 .purchase-table td.col-in-qty {
   background-color: #EFF6FF;

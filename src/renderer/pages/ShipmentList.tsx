@@ -4,12 +4,18 @@ import ShipmentTable from '../components/shipment/ShipmentTable'
 import ShipmentScanTable from '../components/shipment/ShipmentScanTable'
 import ShipmentAddPanel from '../components/shipment/ShipmentAddPanel'
 import ScanWorkflow from '../components/shipment/ScanWorkflow'
+import OutboundCartBoard, { OutboundCartMessages, OutboundCartSelect } from '../components/shipment/OutboundCartBoard'
+import { useShipmentCart } from './useShipmentCart'
 import { ShipmentService } from '../services/shipmentService'
 import type { ShipmentRow, ScanState, ShipmentScan } from '../types/shipment'
 import { theme } from '../styles/theme'
 
 // ── 뷰 모드: 출고리스트 / 스캔기록 ─────────────────────────────────
 type ViewMode = 'list' | 'scan'
+
+// ── 출고 카트를 고르면 쓰지 않는 버튼의 안내 ────────────────────────
+const CART_MODE_DISABLED_TITLE =
+  '출고 카트에서는 쓰지 않습니다 — 사입 화면 [처리] › 출고 로 담고 모바일에서 찾습니다'
 
 // ── 토스트 메시지 타입 ──────────────────────────────────────────────
 interface Toast {
@@ -386,6 +392,21 @@ const ShipmentList: React.FC = () => {
     }
   }, [])
 
+  // ═══════════════════════════════════════════════════════════════════
+  // ── 출고 카트 보기 (카트를 고르면 직접 리스트 대신 카트의 줄) ─────
+  // 직접 리스트의 상태(추가한 줄 · 스캔)는 그대로 남아 있다
+  // ═══════════════════════════════════════════════════════════════════
+
+  const cart = useShipmentCart(showToast)
+  const isCartMode = cart.selectedId !== null
+  const cartModeTitle = isCartMode ? CART_MODE_DISABLED_TITLE : undefined
+
+  const { selectCart } = cart
+  const handleSelectCart = useCallback((cartId: string | null) => {
+    if (cartId) setIsPanelOpen(false)
+    void selectCart(cartId)
+  }, [selectCart])
+
   // ── 버튼 공통 스타일 ──────────────────────────────────────────────
   const btnStyle: React.CSSProperties = { whiteSpace: 'nowrap' }
 
@@ -394,26 +415,37 @@ const ShipmentList: React.FC = () => {
   // ═══════════════════════════════════════════════════════════════════
 
   return (
-    <div style={{ padding: '20px' }}>
+    // Layout 의 main 이 스크롤하지 않으므로 이 화면이 직접 스크롤 영역이다
+    <div style={{ padding: '20px', height: '100vh', overflowY: 'auto', boxSizing: 'border-box' }}>
       {/* ── 타이틀 ──────────────────────────────────────────────────── */}
       <h1 style={{ fontSize: '28px', color: theme.colors.textPrimary, margin: '0 0 12px 0' }}>출고리스트</h1>
 
       {/* ── 버튼 영역 ───────────────────────────────────────────────── */}
       <div style={{
         display: 'flex',
+        flexWrap: 'wrap',
+        gap: '8px',
         justifyContent: 'space-between',
         alignItems: 'center',
         marginBottom: '16px',
       }}>
-        {/* 왼쪽: 리스트 추가 + 리스트 저장 + 리스트 초기화 */}
+        {/* 왼쪽: 출고카트 선택 + 리스트 추가 + 리스트 저장 + 리스트 초기화 */}
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Button variant="default" onClick={() => setIsPanelOpen(true)} style={btnStyle}>
+          <OutboundCartSelect cart={cart} onSelect={handleSelectCart} />
+          <Button
+            variant="default"
+            onClick={() => setIsPanelOpen(true)}
+            disabled={isCartMode}
+            title={cartModeTitle}
+            style={btnStyle}
+          >
             리스트 추가
           </Button>
           <Button
             variant="default"
             onClick={handleSaveList}
-            disabled={isSavingList || shipmentRows.length === 0}
+            disabled={isCartMode || isSavingList || shipmentRows.length === 0}
+            title={cartModeTitle}
             style={btnStyle}
           >
             {isSavingList ? '저장 중...' : '리스트 저장'}
@@ -421,18 +453,21 @@ const ShipmentList: React.FC = () => {
           <Button
             variant="danger"
             onClick={handleReset}
-            disabled={isResetting}
+            disabled={isCartMode || isResetting}
+            title={cartModeTitle}
             style={btnStyle}
           >
             {isResetting ? '초기화 중...' : '리스트 초기화'}
           </Button>
         </div>
 
-        {/* 오른쪽: 스캔기록 + 전체화면 + 스캔 저장 */}
+        {/* 오른쪽: 스캔기록 + 전체화면 + 스캔 저장 + 재고 차감 */}
         <div style={{ display: 'flex', gap: '8px' }}>
           <Button
             variant={viewMode === 'scan' ? 'info' : 'default'}
             onClick={handleToggleView}
+            disabled={isCartMode}
+            title={cartModeTitle}
             style={btnStyle}
           >
             {viewMode === 'scan' ? '출고리스트' : '스캔기록'}
@@ -443,24 +478,41 @@ const ShipmentList: React.FC = () => {
           <Button
             variant="default"
             onClick={handleSaveScan}
-            disabled={isSavingScan || !hasScanData}
+            disabled={isCartMode || isSavingScan || !hasScanData}
+            title={cartModeTitle}
             style={btnStyle}
           >
             {isSavingScan ? '저장 중...' : '스캔 저장'}
           </Button>
+          <Button
+            variant="primary"
+            onClick={cart.deduct}
+            disabled={!cart.canDeduct}
+            title={isCartMode ? undefined : '출고카트를 선택하면 쓸 수 있습니다'}
+            style={btnStyle}
+          >
+            {cart.busy === 'deduct' ? '차감 중...' : isCartMode && cart.isDone ? '차감 완료' : '재고 차감'}
+          </Button>
         </div>
       </div>
 
-      {/* ── 스캔 워크플로 (3개 폼 — 뷰 모드 무관 항상 표시) ──────── */}
-      <ScanWorkflow
-        scanState={scanState}
-        onScanStateChange={setScanState}
-        onScanComplete={handleScanComplete}
-      />
+      {/* ── 출고 카트 안내 (작업 결과 · 목록 조회 실패) ─────────── */}
+      <OutboundCartMessages cart={cart} />
+
+      {/* ── 스캔 워크플로 (3개 폼 — 직접 리스트에서는 뷰 모드 무관 항상 표시) ── */}
+      {!isCartMode && (
+        <ScanWorkflow
+          scanState={scanState}
+          onScanStateChange={setScanState}
+          onScanComplete={handleScanComplete}
+        />
+      )}
 
       {/* ── 뷰 모드별 테이블 (빠른 전환) ─────────────────────────── */}
       <div style={{ transition: 'opacity 0.15s ease', opacity: 1 }}>
-        {viewMode === 'list' ? (
+        {isCartMode ? (
+          <OutboundCartBoard cart={cart} />
+        ) : viewMode === 'list' ? (
           isLoading ? (
             <div style={{ textAlign: 'center', padding: '40px', color: theme.colors.textMuted }}>
               데이터 불러오는 중...

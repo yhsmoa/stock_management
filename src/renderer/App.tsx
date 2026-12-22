@@ -5,6 +5,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Index from './pages/Index'
+import ProductRanking from './pages/ProductRanking'
 import Inventory from './pages/Inventory'
 import StockInput from './pages/StockInput'
 import StockMove from './pages/StockMove'
@@ -24,6 +25,7 @@ import CoupangInquiry from './pages/CoupangInquiry'
 import LabelPrint from './pages/LabelPrint'
 import BoxLabel from './pages/BoxLabel'
 import LabelSettings from './pages/LabelSettings'
+import Mobile from './pages/Mobile'
 
 /* ================================================================
    라우터 (react-router v6 데이터 라우터)
@@ -45,6 +47,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: '/', element: <Index /> },
+      { path: '/ranking', element: <ProductRanking /> },
       { path: '/cs/customer-inquiry', element: <CustomerInquiry /> },
       { path: '/cs/coupang-inquiry', element: <CoupangInquiry /> },
       { path: '/coupang', element: <CoupangManagement /> },
@@ -65,6 +68,16 @@ const router = createBrowserRouter([
       { path: '/label-box', element: <BoxLabel /> },
       { path: '/label-settings', element: <LabelSettings /> },
     ],
+  },
+
+  // 모바일 (폰 전용 전체 화면 — 사이드바 없음, 인증 필요)
+  {
+    path: '/mobile',
+    element: (
+      <ProtectedRoute>
+        <Mobile />
+      </ProtectedRoute>
+    ),
   },
 
   // 기본 리다이렉트

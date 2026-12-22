@@ -27,7 +27,7 @@ export interface RgItem {
    *  API 매핑(mapListItemToRgItems 등)에서는 채우지 않으므로 optional. */
   price_updated_at?: string | null
   input: number | null                     // 사용자 입력 수량
-  in_qty: number | null                   // 입고 수량
+  in_qty: number | null                   // 출고 수량 (창고에서 내보낼 수량 — 화면 이름 '출고', DB 칼럼명은 in_qty 그대로)
   out_qty: number | null                  // 반출 수량
   order_qty: number | null                // 주문 수량 (주문 🔗 적용 시 영속화, net = 주문-취소-출고)
   cart_qty: number | null                 // 🛒 카트 수량 (선택 카트의 ft_cart_items.order_qty 합)
@@ -39,6 +39,9 @@ export interface RgItem {
   height: number | null
   user_id: string | null
 }
+
+/** si_rg_item_data.item_winner 값 — 아이템위너가 아님 (사입 화면의 빨간 점) */
+export const NOT_ITEM_WINNER = '아이템위너 아님'
 
 // ── si_rg_item_data 테이블 행 인터페이스 (재고 SKU 엑셀) ────────
 export interface RgItemData {
@@ -74,7 +77,7 @@ export interface RgItemData {
 }
 
 // ── 사입관리로 넘어올 때 함께 받는 값 (react-router location.state) ──
-//   홈 상품 랭킹 카드처럼 다른 화면에서 "이 검색어로 열기"를 할 때 쓴다.
+//   상품 랭킹 카드처럼 다른 화면에서 "이 검색어로 열기"를 할 때 쓴다.
 export interface PurchaseManagementLocationState {
   /** 화면이 열리자마자 적용할 상품검색어 */
   search?: string

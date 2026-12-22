@@ -1,0 +1,257 @@
+/* ================================================================
+   출고 카트 — 규칙 (순수 함수)
+   - DB 를 부르지 않는다. 조회 · 저장은 outboundCartService.ts
+   - 예약 · 차감 규칙은 docs/sql/2026-12-22_si_outbound_carts.sql 의
+     si_outbound_cart_add · si_outbound_cart_deduct 와 같아야 한다 (한쪽만 고치지 않는다)
+   - 재고 키는 다른 재고 화면과 같다: (위치 + 바코드), 앞뒤 공백 제거 (stockKeyOf)
+   ================================================================ */
+
+import type { RgItem } from '../types/purchase'
+import type {
+  OutboundAllocation,
+  OutboundAllocationLine,
+  OutboundAllocationPlan,
+  OutboundCart,
+  OutboundCartLineInput,
+  OutboundExcludedRow,
+  OutboundPickStatus,
+  OutboundQtyLine,
+  OutboundRequest,
+  OutboundRgUpdate,
+  OutboundStockCheckLine,
+  OutboundStockInput,
+  OutboundStockShortage,
+} from '../types/outboundCart'
+import { stockKeyOf } from './stockImportService'
+
+// ══════════════════════════════════════════════════════════════════
+// 줄의 수량 · 상태
+// ══════════════════════════════════════════════════════════════════
+
+/**
+ * 재고에서 뺄 수량 — 없음(NONE) 0 · 부족(SHORT) 찾은 수량 · 그 밖(대기 · 찾음) 배정 수량 전부.
+ *   si_outbound_cart_deduct 의 v_need 와 같은 식.
+ */
+export function deductQtyOf(line: OutboundQtyLine): number {
+  if (line.pick_status === 'NONE') return 0
+  if (line.pick_status === 'SHORT') return line.picked_qty ?? 0
+  return line.alloc_qty
+}
+
+/** 차감 전 줄이 잡아 둔(예약) 수량 — si_outbound_cart_add 의 v_reserved 와 같은 식 (차감 수량과 같다) */
+export const reservedQtyOf = (line: OutboundQtyLine): number => deductQtyOf(line)
+
+/**
+ * 찾은 수량 → 처리 상태 (DB 제약 si_outbound_cart_items_pick_check 와 같다).
+ *   null → null(대기) · 배정 수량 → FOUND · 0 → NONE · 그 사이 → SHORT
+ *   0 ~ 배정 수량의 정수가 아니면 throw — DB 가 거절할 값을 보내지 않는다.
+ */
+export function pickStatusOf(pickedQty: number | null, allocQty: number): OutboundPickStatus | null {
+  if (pickedQty === null) return null
+  if (!Number.isInteger(pickedQty) || pickedQty < 0 || pickedQty > allocQty) {
+    throw new RangeError(`찾은 수량은 0 ~ ${allocQty} 사이의 정수여야 합니다 (입력 ${pickedQty})`)
+  }
+  if (pickedQty === allocQty) return 'FOUND'
+  return pickedQty === 0 ? 'NONE' : 'SHORT'
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 차감 전 재고 확인
+// ══════════════════════════════════════════════════════════════════
+
+/**
+ * 지금 차감하면 재고가 모자란 줄 — 줄 id → { 필요 수량, 그 차례에 남은 재고 }.
+ *   si_outbound_cart_deduct 와 같은 판정: line_seq 순으로 (위치 + 바코드) 재고에서 차례로 뺀다.
+ *   다른 카트의 예약은 보지 않는다 (DB 도 차감할 때는 보지 않는다).
+ *   DB 는 첫 부족 줄에서 멈추지만 여기는 끝까지 본다 — 모자란 줄은 남은 재고를 다 쓴 것으로 친다.
+ *   stockByKey: stockKeyOf(위치, 바코드) → 재고 합
+ */
+export function findStockShortages(
+  lines: readonly OutboundStockCheckLine[],
+  stockByKey: ReadonlyMap<string, number>,
+): Map<string, OutboundStockShortage> {
+  const leftByKey = new Map<string, number>()
+  const shortages = new Map<string, OutboundStockShortage>()
+
+  for (const line of [...lines].sort((a, b) => a.line_seq - b.line_seq)) {
+    const neededQty = deductQtyOf(line)
+    if (line.deducted_at !== null || neededQty <= 0) continue
+    const key = stockKeyOf(line.location, line.barcode)
+    const availableQty = leftByKey.get(key) ?? Math.max(stockByKey.get(key) ?? 0, 0)
+    if (availableQty < neededQty) shortages.set(line.id, { neededQty, availableQty })
+    leftByKey.set(key, Math.max(availableQty - neededQty, 0))
+  }
+  return shortages
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 출고 요청 모으기 (사입 화면 행 → 바코드 묶음)
+// ══════════════════════════════════════════════════════════════════
+
+/** 출고 수량이 있는 행인가 (화면 '출고' 열 = in_qty) */
+export const hasOutboundQty = (item: RgItem): boolean => (item.in_qty ?? 0) > 0
+
+/**
+ * 출고 수량이 있는 행을 바코드 단위로 묶는다 (순서 = 화면 순서, 첫 행 기준).
+ *   sizeByOptionId: 옵션 ID → 쿠팡사이즈 (없으면 null 로 둔다)
+ */
+export function collectOutboundRequests(
+  items: readonly RgItem[],
+  sizeByOptionId: ReadonlyMap<string, string> = new Map(),
+): { requests: OutboundRequest[]; excluded: OutboundExcludedRow[] } {
+  const byBarcode = new Map<string, OutboundRequest>()
+  const excluded: OutboundExcludedRow[] = []
+
+  for (const item of items) {
+    if (!hasOutboundQty(item)) continue
+    const qty = item.in_qty ?? 0
+    const barcode = (item.barcode ?? '').trim()
+
+    // ── 담을 수 없는 행 ──
+    if (!barcode || !item.id) {
+      excluded.push({
+        rgItemId: item.id ?? null,
+        itemName: item.seller_product_name,
+        optionName: item.option_name,
+        qty,
+        reason: barcode ? '행 번호 없음' : '바코드 없음',
+      })
+      continue
+    }
+
+    // ── 같은 바코드는 한 요청으로 ──
+    const found = byBarcode.get(barcode)
+    if (found) {
+      found.qty += qty
+      found.sources.push({ rgItemId: item.id, qty })
+      continue
+    }
+    byBarcode.set(barcode, {
+      barcode,
+      qty,
+      sources: [{ rgItemId: item.id, qty }],
+      itemName: item.seller_product_name,
+      optionName: item.option_name,
+      imgUrl: item.img_url,
+      vendorItemId: item.vendor_item_id,
+      coupangShipmentSize: item.vendor_item_id ? sizeByOptionId.get(item.vendor_item_id) ?? null : null,
+    })
+  }
+
+  return { requests: [...byBarcode.values()], excluded }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 배정
+// ══════════════════════════════════════════════════════════════════
+
+/** 위치 순 — 숫자는 크기대로 (A-2 < A-10). 같다고 나오면(A-1 · A-01) 글자 순으로 고정 */
+export function compareLocation(a: string, b: string): number {
+  return a.localeCompare(b, 'ko', { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0)
+}
+
+/**
+ * 요청마다 그 바코드의 재고를 위치 순으로 채운다.
+ *   출고 가능 = 재고(같은 위치 + 바코드 행의 합) − 예약 − 이번 계산에서 이미 쓴 수량
+ */
+export function allocateOutbound(
+  requests: readonly OutboundRequest[],
+  stocks: readonly OutboundStockInput[],
+  reservedByKey: ReadonlyMap<string, number>,
+): OutboundAllocationPlan {
+  // ── 재고 색인: 바코드 → 위치 → 수량 합 ──
+  const stockByBarcode = new Map<string, Map<string, number>>()
+  for (const stock of stocks) {
+    const barcode = (stock.barcode ?? '').trim()
+    if (!barcode) continue
+    const location = (stock.location ?? '').trim()
+    const byLocation = stockByBarcode.get(barcode) ?? new Map<string, number>()
+    byLocation.set(location, (byLocation.get(location) ?? 0) + (stock.qty ?? 0))
+    stockByBarcode.set(barcode, byLocation)
+  }
+
+  // ── 요청 순서대로 배정 ──
+  const usedByKey = new Map<string, number>()
+  const plan: OutboundAllocationPlan = { allocations: [], requestedQty: 0, allocatedQty: 0, shortageQty: 0 }
+
+  for (const request of requests) {
+    const locations = [...(stockByBarcode.get(request.barcode) ?? new Map<string, number>())]
+      .sort(([a], [b]) => compareLocation(a, b))
+
+    const lines: OutboundAllocationLine[] = []
+    let left = request.qty
+    let totalStockQty = 0
+    let totalReservedQty = 0
+
+    for (const [location, stockQty] of locations) {
+      const key = stockKeyOf(location, request.barcode)
+      const reservedQty = reservedByKey.get(key) ?? 0
+      const used = usedByKey.get(key) ?? 0
+      totalStockQty += stockQty
+      totalReservedQty += reservedQty
+
+      const allocQty = Math.min(left, Math.max(stockQty - reservedQty - used, 0))
+      if (allocQty <= 0) continue
+      lines.push({ location, stockQty, reservedQty, allocQty })
+      usedByKey.set(key, used + allocQty)
+      left -= allocQty
+    }
+
+    const allocated = request.qty - left
+    plan.allocations.push({ request, lines, allocated, shortage: left, totalStockQty, totalReservedQty })
+    plan.requestedQty += request.qty
+    plan.allocatedQty += allocated
+    plan.shortageQty += left
+  }
+
+  return plan
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 배정 계획 → DB 함수에 보낼 값
+// ══════════════════════════════════════════════════════════════════
+
+/** si_outbound_cart_add 의 p_lines — 위치 순 → 바코드 순 (창고를 도는 순서) */
+export function buildCartLines(plan: OutboundAllocationPlan): OutboundCartLineInput[] {
+  return plan.allocations
+    .flatMap(({ request, lines }) => lines.map((line): OutboundCartLineInput => ({
+      barcode: request.barcode,
+      location: line.location,
+      qty: line.allocQty,
+      item_name: request.itemName,
+      option_name: request.optionName,
+      img_url: request.imgUrl,
+      vendor_item_id: request.vendorItemId,
+      coupang_shipment_size: request.coupangShipmentSize,
+    })))
+    .sort((a, b) => compareLocation(a.location, b.location) || compareLocation(a.barcode, b.barcode))
+}
+
+/** 요청 하나 — 배정 수량을 출처 행 순서대로 채우고, 각 행에 남길 출고 수량을 정한다 */
+function rgUpdatesOf({ request, allocated }: OutboundAllocation): OutboundRgUpdate[] {
+  const updates: OutboundRgUpdate[] = []
+  let left = allocated
+  for (const source of request.sources) {
+    const taken = Math.min(left, source.qty)
+    if (taken <= 0) break   // 하나도 못 채운 행은 그대로 둔다
+    updates.push({ id: source.rgItemId, in_qty: taken === source.qty ? null : source.qty - taken })
+    left -= taken
+  }
+  return updates
+}
+
+/** si_outbound_cart_add 의 p_rg_updates — 전부 채운 행 null · 일부만 채운 행 남은 수량 */
+export const buildRgUpdates = (plan: OutboundAllocationPlan): OutboundRgUpdate[] =>
+  plan.allocations.flatMap(rgUpdatesOf)
+
+// ══════════════════════════════════════════════════════════════════
+// 표시
+// ══════════════════════════════════════════════════════════════════
+
+/** 카트 표시명 — 이름 · 만든 날 (이 PC 의 날짜) */
+export function outboundCartLabel(cart: Pick<OutboundCart, 'cart_name' | 'created_at'>): string {
+  const d = new Date(cart.created_at)
+  if (Number.isNaN(d.getTime())) return cart.cart_name
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${cart.cart_name} · ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}

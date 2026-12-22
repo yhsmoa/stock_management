@@ -12,10 +12,10 @@ import Button from './Button'
 import { theme } from '../../styles/theme'
 import type { CartOption, CartTarget } from '../../services/orderSendService'
 
-// ── 상수 ──────────────────────────────────────────────────────────
-const MAX_CART_NAME_LENGTH = 100
+// ── 상수 (출고 배정 모달 OutboundAllocModal 도 쓴다) ──────────────
+export const MAX_CART_NAME_LENGTH = 100
 /** 드롭박스에서 '신규 생성'을 뜻하는 값 (실제 카트 id 와 충돌하지 않는 값) */
-const NEW_CART_VALUE = '__NEW__'
+export const NEW_CART_VALUE = '__NEW__'
 
 /**
  * 카트 표시명 — 이름 + 상태 + 생성일.

@@ -21,6 +21,8 @@ import PasswordConfirmModal from '../components/common/PasswordConfirmModal'
 import CartSelectModal from '../components/common/CartSelectModal'
 import LabelPrintModal from '../components/label/LabelPrintModal'
 import { usePurchaseLabel } from '../components/purchase/usePurchaseLabel'
+import OutboundAllocModal from '../components/purchase/OutboundAllocModal'
+import { useOutboundCart } from '../components/purchase/useOutboundCart'
 import DropdownMenu, {
   DropdownItem,
   DropdownSubmenu,
@@ -54,7 +56,7 @@ const SORT_LABELS: Record<string, string> = {
 const QTY_FILTER_LABELS: Record<string, string> = {
   input:  '입력',
   order:  '주문',
-  in_qty: '입고',
+  in_qty: '출고',
   out_qty: '반출',
   c_stock: 'C.재고',
   personal: '개인',
@@ -75,7 +77,7 @@ const ETC_FILTER_LABELS: Record<string, string> = {
 // ══════════════════════════════════════════════════════════════════
 // CellBadge — 셀 내 값 강조용 배지 컴포넌트
 // - gray-label : 창고 열 (연회색 배경 라벨)
-// - green-label: 창고 열 (입고 입력 시 연초록 배경 라벨)
+// - green-label: 창고 열 (출고 입력 시 연초록 배경 라벨)
 // - blue-label : 추천 열 (연파랑 배경 라벨)
 // - blue-circle: C.재고 열 (파랑 테두리 동그라미)
 // ══════════════════════════════════════════════════════════════════
@@ -379,6 +381,7 @@ const PurchaseManagement: React.FC = () => {
     handleSaveInputs,
     resettingInputs,
     handleResetInputs,
+    applyInQtyUpdates,
     detailPanelOpen,
     setDetailPanelOpen,
     detailItem,
@@ -422,6 +425,12 @@ const PurchaseManagement: React.FC = () => {
 
   // ── [라벨] 체크한 행 → 라벨출력 모달 (장수 입력 · 라벨 설정 템플릿으로 인쇄) ──
   const purchaseLabel = usePurchaseLabel(filteredItems, selectedIds)
+
+  // ── 저장되지 않은 변경 (입력/노트) ─────────────────────────────
+  const pendingCount = pendingEdits.size + pendingNotes.size
+
+  // ── [처리] › 출고 — '출고' 수량 → 재고 위치 배정 → 출고 카트 ──
+  const outbound = useOutboundCart(filteredItems, pendingCount, applyInQtyUpdates)
 
   // ── 주문 모달 open 상태 ─────────────────────────────────────
   const [orderModalOpen, setOrderModalOpen] = useState(false)
@@ -527,7 +536,7 @@ const PurchaseManagement: React.FC = () => {
           </span>
         )
 
-      /* ── 편집 가능 열 (입력 / 입고 / 반출) ─────────────── */
+      /* ── 편집 가능 열 (입력 / 출고 / 반출) ─────────────── */
       case 'input':
         return <span>{item.input ?? ''}</span>
       case 'in_qty':
@@ -565,7 +574,7 @@ const PurchaseManagement: React.FC = () => {
         if (!bc) return ''
         const qty = warehouseQtyMap.get(bc)
         if (!qty) return ''
-        // 입고 입력값이 있으면 초록 라벨, 없으면 회색 라벨
+        // 출고(in_qty) 입력값이 있으면 초록 라벨, 없으면 회색 라벨
         const hasInQty = item.in_qty != null && item.in_qty > 0
         return (
           <CellBadge variant={hasInQty ? 'green-label' : 'gray-label'}>
@@ -672,13 +681,11 @@ const PurchaseManagement: React.FC = () => {
     : barcodesyncing ? (barcodeSyncProgress || '바코드 연동 중...')
     : '준비'
 
-  const orderLabel =
-    orderSending ? '전송 중...'
-    : copying    ? '복사 중...'
-    : '주문'
-
-  // ── 저장되지 않은 변경 (입력/노트) ─────────────────────────────
-  const pendingCount = pendingEdits.size + pendingNotes.size
+  const processLabel =
+    orderSending         ? '전송 중...'
+    : copying            ? '복사 중...'
+    : outbound.preparing ? '배정 계산 중...'
+    : '처리'
 
   return (
     <div className="purchase-container">
@@ -690,7 +697,7 @@ const PurchaseManagement: React.FC = () => {
         onSave={handleSaveInputs}
       />
 
-      {/* ── 상단 버튼 영역: 좌측 업데이트·리셋 | 우측 주문·xlsx·바코드·조회수·복사 ── */}
+      {/* ── 상단 버튼 영역: 좌측 업데이트·리셋 | 우측 준비·라벨·xlsx·엑셀·처리 ── */}
       <div className="purchase-top-actions">
         <div className="purchase-toolbar-left">
           <h1 className="purchase-title">로켓그로스 사입</h1>
@@ -814,21 +821,31 @@ const PurchaseManagement: React.FC = () => {
             {exporting ? '생성 중...' : '엑셀'}
           </button>
 
-          {/* ── [주문] 입력값(input > 0) 내보내기 ───────────────── */}
-          <DropdownMenu label={orderLabel} align="right">
+          {/* ── [처리] 입력한 수량 내보내기 ─────────────────────
+               주문(입력 > 0): 장바구니 / 복사 · 출고(출고 > 0): 출고 카트 */}
+          <DropdownMenu label={processLabel} align="right" hasSubmenu>
+            <DropdownSubmenu label="주문">
+              <DropdownItem
+                onClick={handleOrderSend}
+                disabled={orderSending}
+                title="입력 값이 있는 행을 ft_cart_items 로 전송"
+              >
+                장바구니
+              </DropdownItem>
+              <DropdownItem
+                onClick={handleCopy}
+                disabled={copying}
+                title="입력 수량이 있는 행을 구글 시트용 TSV로 클립보드 복사"
+              >
+                복사
+              </DropdownItem>
+            </DropdownSubmenu>
             <DropdownItem
-              onClick={handleOrderSend}
-              disabled={orderSending}
-              title="입력 값이 있는 행을 ft_cart_items 로 전송"
+              onClick={() => void outbound.openOutbound()}
+              disabled={outbound.preparing}
+              title="'출고' 수량이 있는 행을 재고 위치에 배정해 출고 카트에 담기"
             >
-              장바구니
-            </DropdownItem>
-            <DropdownItem
-              onClick={handleCopy}
-              disabled={copying}
-              title="입력 수량이 있는 행을 구글 시트용 TSV로 클립보드 복사"
-            >
-              복사
+              출고
             </DropdownItem>
           </DropdownMenu>
         </div>
@@ -1003,7 +1020,7 @@ const PurchaseManagement: React.FC = () => {
             </DropdownSubmenu>
           </DropdownMenu>
 
-          {/* ── [필터] 수량 컬럼 기반 필터 (입력 / 주문 / 입고 / 반출 / C.재고 / 개인) ─ */}
+          {/* ── [필터] 수량 컬럼 기반 필터 (입력 / 주문 / 출고 / 반출 / C.재고 / 개인) ─ */}
           <DropdownMenu
             label={`필터${QTY_FILTER_LABELS[activeFilter ?? ''] ? ` · ${QTY_FILTER_LABELS[activeFilter!]}` : ''}`}
             triggerClassName={`purchase-filter-trigger${QTY_FILTER_LABELS[activeFilter ?? ''] ? ' active' : ''}`}
@@ -1025,9 +1042,9 @@ const PurchaseManagement: React.FC = () => {
             <DropdownItem
               className={activeFilter === 'in_qty' ? 'active' : ''}
               onClick={() => handleFilterToggle('in_qty')}
-              title="입고 수량이 1 이상인 행"
+              title="출고 수량이 1 이상인 행"
             >
-              입고
+              출고
             </DropdownItem>
             <DropdownItem
               className={activeFilter === 'out_qty' ? 'active' : ''}
@@ -1172,7 +1189,7 @@ const PurchaseManagement: React.FC = () => {
             </DropdownItem>
           </DropdownMenu>
 
-          {/* ── 입력 초기화 (전체 / 입력 / 입고 / 반출 중 선택) ─── */}
+          {/* ── 입력 초기화 (전체 / 입력 / 출고 / 반출 중 선택) ─── */}
           <DropdownMenu
             label={resettingInputs ? '초기화 중...' : '입력 초기화'}
             align="right"
@@ -1410,6 +1427,20 @@ const PurchaseManagement: React.FC = () => {
         onClose={() => setOrderSendModalOpen(false)}
         onSubmit={handleConfirmOrderSend}
       />
+
+      {/* ── 출고 배정 — 위치별 배정 확인 후 출고 카트에 저장 ──── */}
+      {outbound.draft && (
+        <OutboundAllocModal
+          draft={outbound.draft}
+          preparing={outbound.preparing}
+          saving={outbound.saving}
+          error={outbound.error}
+          resultUnknown={outbound.resultUnknown}
+          onReallocate={outbound.reallocate}
+          onSave={outbound.save}
+          onClose={outbound.close}
+        />
+      )}
 
       {/* ── 일괄 가격수정 모달 ─────────────────────────────────── */}
       <BulkPriceModal
