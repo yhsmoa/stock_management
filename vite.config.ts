@@ -4,11 +4,14 @@ import path from 'path'
 import { coupangProxyPlugin } from './src/server/coupangProxy'
 import { qzSignProxyPlugin } from './src/server/qzSignProxy'
 import { aiProxyPlugin } from './src/server/aiProxy'
+import { dbGatewayProxyPlugin } from './src/server/dbGatewayProxy'
 
 // React 애플리케이션용 설정
 export default defineConfig({
   plugins: [
     react(),
+    // 로그인 · DB 게이트웨이 — 다른 /api 플러그인보다 앞 (로그인 확인이 먼저)
+    dbGatewayProxyPlugin(),
     coupangProxyPlugin(),
     qzSignProxyPlugin(),
     aiProxyPlugin(),

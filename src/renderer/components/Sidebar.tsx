@@ -12,6 +12,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { AuthUser } from '../types/auth'
+import { logout } from '../services/authService'
 
 // ── 레이아웃 상수 ──────────────────────────────────────────────────
 export const SIDEBAR_WIDTH = 248            // 확장 폭
@@ -199,8 +200,9 @@ const Sidebar: React.FC = () => {
     }
   }, [])
 
-  const handleLogout = () => {
-    localStorage.removeItem('user')
+  // 서버 세션 쿠키까지 지운 뒤 로그인 화면으로 (서버 호출이 실패해도 화면 쪽 정보는 지워진다)
+  const handleLogout = async () => {
+    await logout()
     navigate('/login')
   }
 

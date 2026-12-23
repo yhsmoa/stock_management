@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { loginUser } from '../services/supabase'
+import { login } from '../services/authService'
 import { theme } from '../styles/theme'
 import type { LoginFormData } from '../types/auth'
 
@@ -27,29 +27,15 @@ const Login: React.FC = () => {
     setError('')
 
     try {
-      const { data, error } = await loginUser(formData.user_id, formData.password)
+      // 비밀번호 확인 · 승인 여부는 서버가 본다 (성공하면 세션 쿠키 + localStorage 저장)
+      const result = await login(formData.user_id, formData.password)
 
-      if (error) {
-        setError('아이디 또는 비밀번호가 올바르지 않습니다.')
+      if (!result.ok) {
+        setError(result.message ?? '로그인 중 오류가 발생했습니다.')
         setIsLoading(false)
         return
       }
 
-      if (!data) {
-        setError('사용자를 찾을 수 없습니다.')
-        setIsLoading(false)
-        return
-      }
-
-      // 승인 여부 확인 (account_approval 필드로 변경)
-      if (data.account_approval !== 'true') {
-        setError('관리자의 승인을 기다리고 있습니다.')
-        setIsLoading(false)
-        return
-      }
-
-      // 로그인 성공
-      localStorage.setItem('user', JSON.stringify(data))
       navigate('/')
     } catch (err) {
       setError('로그인 중 오류가 발생했습니다.')

@@ -1,90 +1,13 @@
-import { createClient } from '@supabase/supabase-js'
+import { createMainDbClient } from './dbGateway'
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || ''
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+// ══════════════════════════════════════════════════════════════════
+// 본 DB 클라이언트
+//   브라우저에는 Supabase 키가 없다 — 요청은 이 서버(/api/sb)를 거치고,
+//   서버가 로그인 쿠키를 확인한 뒤 비밀 키를 붙여 보낸다 (services/dbGateway.ts).
+//   로그인 · 회원가입 · 비밀번호 확인은 services/authService.ts (서버 /api/auth/*).
+// ══════════════════════════════════════════════════════════════════
 
-if (!supabaseUrl || !supabaseKey) {
-  console.error('Missing Supabase environment variables')
-}
-
-export const supabase = createClient(supabaseUrl, supabaseKey)
-
-// 사용자 타입 정의 - 새로운 테이블 스키마에 맞게 수정
-export interface User {
-  id?: string
-  username: string
-  index?: number
-  password?: string
-  seller_id: string
-  name?: string
-  phone_number?: string
-  email_address?: string
-  account_approval?: string
-  created_at?: string
-}
-
-// 회원가입
-export const registerUser = async (userData: {
-  username: string
-  password: string
-  seller_id: string
-  name: string
-  phone_number: string
-  email_address: string
-}) => {
-  // 현재 최대 index 값 조회
-  const { data: maxIndexData } = await supabase
-    .from('si_users')
-    .select('index')
-    .order('index', { ascending: false })
-    .limit(1)
-
-  const nextIndex = maxIndexData && maxIndexData[0] ? maxIndexData[0].index + 1 : 1
-
-  const { data, error } = await supabase
-    .from('si_users')
-    .insert([
-      {
-        id: globalThis.crypto?.randomUUID?.()
-          ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c =>
-              (+c ^ (globalThis.crypto?.getRandomValues(new Uint8Array(1))[0]! & (15 >> (+c / 4)))).toString(16)),
-        username: userData.username,
-        password: userData.password,
-        seller_id: userData.seller_id,
-        name: userData.name,
-        phone_number: userData.phone_number,
-        email_address: userData.email_address,
-        index: nextIndex,
-        account_approval: 'false', // 기본값: 승인 대기
-      },
-    ])
-    .select()
-
-  return { data, error }
-}
-
-// 로그인
-export const loginUser = async (user_id: string, password: string) => {
-  const { data, error } = await supabase
-    .from('si_users')
-    .select('*')
-    .eq('username', user_id)
-    .eq('password', password)
-    .maybeSingle()
-
-  return { data, error }
-}
-
-// 승인 여부 확인
-export const checkApproval = async (user_id: string) => {
-  const { data, error } = await supabase
-    .from('si_users')
-    .select('account_approval')
-    .eq('username', user_id)
-    .single()
-
-  return { data, error }
-}
+export const supabase = createMainDbClient()
 
 /* ================================================================
    order_user_id 조달 헬퍼

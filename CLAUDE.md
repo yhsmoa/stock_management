@@ -38,14 +38,14 @@ Coupang Open API requires HMAC-SHA256 signatures and exposes the `SECRET_KEY`, s
 When adding or changing a Coupang endpoint, update **both** files. Per-user keys (`x-coupang-access-key`, `x-coupang-secret-key`, `x-vendor-code`) are passed as request headers from the renderer — no env-var fallback. Base URL is `https://api-gateway.coupang.com`.
 
 ### Renderer architecture
-- **Routing** (`src/renderer/App.tsx`) — React Router v6. `/login`, `/register` are public; everything else is wrapped in `<ProtectedRoute><Layout/></ProtectedRoute>`. `ProtectedRoute` reads the session from `localStorage['user']`; there is **no** Supabase Auth session integration — auth is bespoke against the `si_users` table.
+- **Routing** (`src/renderer/App.tsx`) — React Router v6. `/login`, `/register` are public; everything else is wrapped in `<ProtectedRoute><Layout/></ProtectedRoute>`. `ProtectedRoute` checks `localStorage['user']` **and** the server session (`GET /api/auth/me`). Auth is bespoke against the `si_users` table (no Supabase Auth) and is enforced **on the server** — see "로그인 · DB 게이트웨이" below.
 - **Pages** (`src/renderer/pages/`) — one file per route, typically 300–800 lines. Some pages ship a companion `use*.ts` hook (`usePersonalOrder.ts`, `usePurchaseManagement.ts`) and a colocated `.css` file when inline styles aren't enough.
 - **Services** (`src/renderer/services/`) — all Supabase reads/writes and Excel/PDF/barcode helpers live here. Pages should not call `supabase` directly; they call a service function. `supabase.ts` is the exception (it owns auth + shared lookup helpers like `getOrderUserId`, `fetchCoupangItems`).
 - **Components** (`src/renderer/components/`) — `common/`, `inventory/`, `purchase/`, `shipment/`, `export/` folders group feature-specific pieces. `Layout.tsx` + `Sidebar.tsx` + `ProtectedRoute.tsx` are the app shell.
 - **Styling** — design tokens in `src/renderer/styles/theme.ts` (import as `import { theme } from '.../styles/theme'`). Shared list-page chrome (title · search bar · toolbar · table · pagination) is the `purchase-*` classes in `pages/PurchaseManagement.css` — 사입관리 · 반출관리 · 재고관리 import it. Most component styling is inline `style={{}}` using `theme.*` tokens — follow that pattern rather than introducing a CSS framework.
 
 ### Supabase data model
-All tables share the `si_` prefix and are queried via `@supabase/supabase-js` with anon key from `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`. Tables actually used by the code:
+All tables share the `si_` prefix and are queried via `@supabase/supabase-js`. The browser holds **no Supabase key**: the client points at this server (`/api/sb`, `/api/sb-order`) and the server adds the secret key after checking the login cookie ("로그인 · DB 게이트웨이" below). Tables actually used by the code:
 
 `si_users`, `si_stocks`, `si_coupang_items`, `si_coupang_returns`, `si_q_barcode`, `si_rg_items`, `si_rg_item_data`, `si_rg_views`, `si_shipment_list`, `si_shipment_scan`, `si_purchase_training_snapshots`, `si_outbound_carts`, `si_outbound_cart_items`.
 
@@ -66,7 +66,7 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **Commit style**: Conventional Commits in Korean (`feat:`, `fix:`, `refactor:`, `style:` + Korean summary). See `git log` for examples.
 - **Path alias**: `@/*` → `src/*` (configured in `tsconfig.json` and `vite.config.ts`).
 - **TypeScript**: `strict: true`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch` are all on. Don't silence them with `// @ts-ignore`; fix the underlying issue.
-- **Env vars**: The renderer reads `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`. The prod server uses `PORT`, plus `QZ_CERTIFICATE` / `QZ_PRIVATE_KEY` (라벨 인쇄 서명 — 아래 절) and `OPENAI_API_KEY` / `OPENAI_MODEL`(선택, 기본값은 `ai/inquiryReplyAi.js` 의 `DEFAULT_MODEL`) (고객문의 AI 답변 — 아래 절). The Vite dev server reads the same vars from `.env` (no `VITE_` prefix, so they never reach the browser). No other env vars — if you think you need one, check if a header-based per-user key (Coupang pattern) fits better.
+- **Env vars**: The renderer reads only `VITE_ORDER_SUPABASE_URL` (주문 DB 기능을 켤지 표시 — 비밀 아님). **`VITE_` 값은 빌드된 JS 에 그대로 들어가 누구나 볼 수 있으니 키를 두지 않는다.** The prod server uses `PORT`, the gateway vars `SESSION_SECRET` (32자 이상) · `SUPABASE_URL`(없으면 `VITE_SUPABASE_URL`) · `SUPABASE_SECRET_KEY` · `ORDER_SUPABASE_URL`(없으면 `VITE_ORDER_SUPABASE_URL`) · `ORDER_SUPABASE_SECRET_KEY`, plus `QZ_CERTIFICATE` / `QZ_PRIVATE_KEY` (라벨 인쇄 서명 — 아래 절) and `OPENAI_API_KEY` / `OPENAI_MODEL`(선택, 기본값은 `ai/inquiryReplyAi.js` 의 `DEFAULT_MODEL`) (고객문의 AI 답변 — 아래 절). The Vite dev server reads the same vars from `.env` (no `VITE_` prefix, so they never reach the browser). No other env vars — if you think you need one, check if a header-based per-user key (Coupang pattern) fits better.
 
 ### 고객문의 AI 답변 (2026-10-06)
 `/cs/customer-inquiry` 표 우측 위 [AI 답변] → 미답변 행에 예상 답변 초안 → 담당자가 고쳐서 [확정] → 기존 답변 전송 경로로 쿠팡에 보낸다.
@@ -75,7 +75,17 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **OpenAI 호출 규약 (2026-10 기준)**: Responses API `POST /v1/responses` (`instructions` + `input` + `text.format` json_schema strict + `reasoning.effort` + `store:false`). Chat Completions 는 구형이라 쓰지 않는다. 기본 모델 `gpt-6.1-sol`(현역: gpt-6-astra › gpt-6.1-sol › gpt-6-luna). 모델명은 자주 바뀌니 바꿀 때 https://developers.openai.com/api/docs/models 에서 현역 ID 를 확인한다.
 - **화면 (디자인 v2, 2026-10-07)**: 문의 1건 = 카드 1장 — 왼쪽 168px 레일(날짜·주문·고객·보조 작업) | 본문(상품줄·질문 17px 볼드·답변·AI 초안). 색은 파랑 1개 + 앰버(담당자 확인) 1개, 칩은 테두리형. 전역 액션(새로고침·초안 모두 지우기·AI 답변 생성)은 헤더. 파일: 목록 `components/cs/CustomerInquiryList.tsx`, 초안 상태 `useInquiryAiDrafts.ts`, 박스 `InquiryAiDraftBox.tsx`(textarea 높이는 내용 줄 수에 맞춤), 스타일 `pages/CustomerInquiry.css`(.ci-, 토큰은 `.ci-page` 의 CSS 변수). 페이지 전체가 스크롤(Layout main 이 overflow hidden). 근거 문장 표시는 localStorage `cs_ai_show_reasoning`.
 - 초안의 "처리 도와드렸습니다"는 담당자가 [확정] 전에 실제 취소/반품 접수를 해야 한다 → `requiredAction` 칩. `[담당자: …]` 자리표시가 남아 있으면 확정 버튼이 막힌다.
-- 엔드포인트에 사용자 인증이 없다(앱 전체가 그렇다). 키 비용 보호가 필요하면 그때 헤더 검증을 넣는다.
+- 엔드포인트는 로그인한 사람만 부를 수 있다 (게이트웨이가 `/api/*` 전체에서 세션을 확인).
+
+### 로그인 · DB 게이트웨이 (2026-12-23)
+브라우저 코드(JS)는 누구나 내려받을 수 있어서, DB 키와 로그인 확인을 서버로 옮겼다. 브라우저에는 키가 없고 로그인 쿠키로 이 서버를 거쳐서만 DB 에 닿는다.
+- **코어는 한 파일**: `src/server/auth/dbGateway.js`(CJS, connect 미들웨어). 개발 `src/server/dbGatewayProxy.ts`(Vite 플러그인 — `vite.config.ts` 에서 다른 `/api` 플러그인보다 **앞**)와 운영 `prodServer.js`(`express.json` 보다 **앞**)가 같은 미들웨어를 붙인다. 쿠팡 프록시와 달리 로직이 두 벌이 아니다 — 규칙은 이 파일만 고친다.
+- **라우트**: `POST /api/auth/login · register · logout · verify-password`, `GET /api/auth/me`, `ALL /api/sb/*`(본 DB) · `/api/sb-order/*`(주문 DB) — Supabase `rest/v1` · `storage/v1` 만 중계. 그 밖의 `/api/*`(쿠팡 · QZ · AI)는 세션을 확인한 뒤 다음 미들웨어로 넘긴다. 로그인 없이 열리는 것은 정적 파일과 login · register · logout 뿐이다.
+- **세션**: HMAC 서명 쿠키 `si_session`(HttpOnly · SameSite=Lax · https 면 Secure · 7일). 서버에 저장하지 않는다 — 전원 강제 로그아웃은 `SESSION_SECRET` 교체. 설정이 없거나 짧으면 로그인을 받지 않는다(닫힌 상태로 실패).
+- **화면 쪽**: `services/dbGateway.ts`(supabase-js 를 서버 주소로 생성 · 401 이면 로그인 화면으로) · `services/authService.ts`(로그인 · 가입 · 세션 · 비밀번호 재확인). `services/supabase.ts` · `orderSupabase.ts` 의 `supabase` · `orderSupabase` 는 그대로 쓰면 된다(조회 문법 변화 없음). 새 코드에서 `import.meta.env` 로 키를 읽지 않는다.
+- **`si_users`**: 화면에서는 자기 행 조회만 된다(서버가 `id` 조건을 강제, `*` · `password` 선택 거부, 수정 거부, 다른 표에 끼워 읽기 거부). 로그인 · 가입 · 비밀번호 확인은 `/api/auth/*` 만. `localStorage['user']` 에는 비밀번호가 없다.
+- **1단계 범위**: 로그인한 사람만 DB 에 닿는다. 계정 간 행 격리는 아직 화면 코드의 `user_id` 조건에 의존한다(로그인한 계정은 주소를 고쳐 다른 계정 행을 읽을 수 있음) — 2단계에서 서버가 `user_id` 를 강제해야 한다. 비밀번호는 아직 평문 저장(label-service 와 같이 바꿔야 함).
+- 실패 횟수 제한(IP 당 10분 10회)은 서버 메모리에 있다 — 서버를 여러 대로 늘리면 공유 저장소가 필요하다.
 
 ### 라벨 출력 (내장 — QZ Tray)
 라벨 양식 편집기(`/label-settings`, 사이드 메뉴 물류 › 라벨 설정)와 상품관리 [라벨출력] 모달이 이 앱 안에 있다. 원래 별도 서비스 label-service(Next.js, iframe)였는데 iframe 제약(저장소 분리·localhost 권한) 때문에 2026-09 에 옮겨 왔다 — label-service 는 아이엠몽 로켓용으로 남아 있고 **코드를 공유하지 않는 복사본**이다.

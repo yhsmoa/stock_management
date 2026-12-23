@@ -1,6 +1,6 @@
 /* ================================================================
    프로덕션 서버 (Railway 배포용)
-   - Express: 쿠팡 API 프록시 + QZ Tray 서명(라벨 인쇄) + 고객문의 AI 답변(OpenAI) + dist/ 정적 파일 서빙 + SPA fallback
+   - Express: 로그인 · DB 게이트웨이 + 쿠팡 API 프록시 + QZ Tray 서명(라벨 인쇄) + 고객문의 AI 답변(OpenAI) + dist/ 정적 파일 서빙 + SPA fallback
    - coupangProxy.ts · qzSignProxy.ts (Vite 전용)의 로직을 CommonJS로 재구현
    - AI 답변은 ai/inquiryReplyAi.js 를 aiProxy.ts 와 공용으로 쓴다 (라우트 껍데기만 여기)
    ================================================================ */
@@ -9,10 +9,21 @@ const express = require('express')
 const crypto = require('node:crypto')
 const path = require('node:path')
 const { generateInquiryReplies, AiRequestError } = require('./ai/inquiryReplyAi')
+const { createDbGateway, readGatewayConfig } = require('./auth/dbGateway')
 
 const app = express()
 const PORT = process.env.PORT || 3000
 const DIST_DIR = path.resolve(__dirname, '../../dist')
+
+// ══════════════════════════════════════════════════════════════════
+// 로그인 · DB 게이트웨이 — auth/dbGateway.js (개발 dbGatewayProxy.ts 와 공용)
+//   · /api/auth/* 로그인 · /api/sb/* · /api/sb-order/* DB 중계 · 그 밖의 /api/* 는 로그인 확인
+//   · express.json 보다 **앞**에 둔다 — DB 중계는 본문(최대 30MB)을 직접 읽어 그대로 넘긴다
+//   · Railway 프록시 뒤라 https 여부 · 접속 IP 는 x-forwarded-* 헤더로 본다 (게이트웨이가 처리)
+// ══════════════════════════════════════════════════════════════════
+
+app.disable('x-powered-by')
+app.use(createDbGateway(readGatewayConfig(process.env)))
 
 // ══════════════════════════════════════════════════════════════════
 // JSON body 파싱 — AI 답변 요청(문의 20건 + 이전문의)이 기본 100kb 를 넘을 수 있어 1mb

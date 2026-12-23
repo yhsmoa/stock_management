@@ -1,12 +1,12 @@
 /* ================================================================
    PasswordConfirmModal
    - 파괴적 작업(리셋 등) 실행 전 현재 로그인 유저의 패스워드 재확인
-   - localStorage.user.username + 입력 패스워드로 si_users 단일 행 조회
+   - 서버(/api/auth/verify-password)가 로그인 세션의 계정과 입력 패스워드를 대조한다
    - 일치 시 onConfirm() 호출, 불일치/에러는 인라인 메시지 표시
    ================================================================ */
 
 import React, { useEffect, useRef, useState } from 'react'
-import { supabase } from '../../services/supabase'
+import { verifyPassword } from '../../services/authService'
 import Button from './Button'
 import { theme } from '../../styles/theme'
 
@@ -51,7 +51,7 @@ const PasswordConfirmModal: React.FC<PasswordConfirmModalProps> = ({
 
   if (!isOpen) return null
 
-  // ── 확인: si_users username + password 일치 검증 ──────────────
+  // ── 확인: 서버가 로그인 계정의 비밀번호와 대조 ────────────────
   const handleConfirm = async () => {
     if (!password) {
       setError('비밀번호를 입력해주세요.')
@@ -62,36 +62,15 @@ const PasswordConfirmModal: React.FC<PasswordConfirmModalProps> = ({
     setError('')
 
     try {
-      const raw = localStorage.getItem('user')
-      if (!raw) {
-        setError('로그인 정보를 찾을 수 없습니다. 다시 로그인 해주세요.')
+      const result = await verifyPassword(password)
+
+      if (!result.ok) {
+        setError(result.message ?? '확인 중 오류가 발생했습니다.')
         setLoading(false)
         return
       }
 
-      const user = JSON.parse(raw) as { username?: string }
-      const username = user.username
-      if (!username) {
-        setError('사용자 정보가 올바르지 않습니다.')
-        setLoading(false)
-        return
-      }
-
-      // si_users 는 계정별 1행 → 1000 행 한계 무관 (단일 maybeSingle 조회)
-      const { data, error: dbError } = await supabase
-        .from('si_users')
-        .select('id')
-        .eq('username', username)
-        .eq('password', password)
-        .maybeSingle()
-
-      if (dbError) {
-        setError('확인 중 오류가 발생했습니다.')
-        setLoading(false)
-        return
-      }
-
-      if (!data) {
+      if (!result.data) {
         setError('비밀번호가 일치하지 않습니다.')
         setLoading(false)
         return

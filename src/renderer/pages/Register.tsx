@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { registerUser } from '../services/supabase'
+import { register } from '../services/authService'
 import { theme } from '../styles/theme'
 import type { RegisterFormData } from '../types/auth'
 
@@ -47,7 +47,7 @@ const Register: React.FC = () => {
 
     try {
       const { user_id, password, seller_id, name, phone_number, email_address } = formData
-      const { error } = await registerUser({
+      const result = await register({
         username: user_id,
         password,
         seller_id,
@@ -56,13 +56,8 @@ const Register: React.FC = () => {
         email_address,
       })
 
-      if (error) {
-        if (error.message.includes('duplicate') || error.code === '23505') {
-          setError('이미 사용 중인 아이디입니다.')
-        } else {
-          setError('회원가입 중 오류가 발생했습니다.')
-        }
-        console.error('Register error:', error)
+      if (!result.ok) {
+        setError(result.message ?? '회원가입 중 오류가 발생했습니다.')
         setIsLoading(false)
         return
       }
