@@ -65,6 +65,30 @@ const PROXY_PREFIXES = [
 /** 중계를 허용하는 Supabase 하위 경로 (auth · realtime · functions 는 쓰지 않으므로 막는다) */
 const PROXY_ALLOWED_SUBPATHS = ['rest/v1/', 'storage/v1/']
 
+/**
+ * 중계 범위 — 대상 DB 마다 "화면이 실제로 쓰는 것" 만 통과시킨다.
+ *   서버는 DB 의 secret 키로 요청을 대신 보내므로, 여기서 거르지 않으면 로그인한 계정 하나가
+ *   그 DB 의 모든 표 · 보관함을 읽고 쓸 수 있다.
+ *
+ *   · order(주문 DB): 화면이 쓰는 표만 (ORDER_ALLOWED_TABLES). 함수(rpc) · 보관함(storage)은 쓰지 않으므로 전부 막는다.
+ *     이 DB 에는 다른 사이트의 계정 · 직원 정보가 같이 있다 — 표를 새로 쓰게 되면 목록에 추가한다
+ *     (화면의 orderSupabase.from('…') 와 같아야 한다).
+ *   · main(본 DB): 다른 사이트의 로그인 표(MAIN_DENIED_TABLES)는 막는다. 보관함은 MAIN_ALLOWED_BUCKETS 만.
+ *
+ *   표 · 함수 이름은 영문 · 숫자 · 밑줄만 받는다 (REST_PATH_PATTERN). '%73' 처럼 글자를 인코딩해
+ *   아래 검사를 비켜 가는 주소는 여기서 걸러진다 — DB 는 인코딩을 풀어서 읽기 때문이다.
+ */
+const REST_PATH_PATTERN = /^rest\/v1\/(rpc\/)?([A-Za-z0-9_]+)$/
+const ORDER_ALLOWED_TABLES = new Set([
+  'ft_cancel_details', 'ft_cart_items', 'ft_carts',
+  'ft_fulfillment_inbounds', 'ft_fulfillment_outbounds',
+  'ft_order_items', 'ft_shipment_details', 'ft_shipments',
+])
+const MAIN_DENIED_TABLES = new Set(['rk_users', 'rk_sessions'])
+const MAIN_ALLOWED_BUCKETS = new Set(['personal-order-invoices'])
+/** storage/v1/object/[동작/]<보관함>/… — 보관함 이름 앞에 올 수 있는 동작 */
+const STORAGE_OBJECT_VERBS = new Set(['list', 'sign', 'public', 'authenticated', 'info'])
+
 /** 브라우저 → DB 로 넘기는 요청 헤더 */
 const FORWARD_REQUEST_HEADERS = [
   'accept', 'content-type', 'prefer', 'range', 'range-unit',
@@ -177,9 +201,38 @@ function isSecureRequest(req) {
   return Boolean(req.socket && req.socket.encrypted)
 }
 
+/**
+ * 접속한 쪽의 주소 — 실패 횟수 제한의 기준.
+ *   운영(Railway)은 x-real-ip 에 실제 접속 주소를 넣어 준다. x-forwarded-for 는 보내는 쪽이
+ *   지어낸 값이 앞에 붙을 수 있어 기준으로 쓰지 않는다 (지어낸 값으로 제한을 비켜 가지 못하게).
+ *   x-real-ip 가 없는 환경(로컬 개발)에서만 소켓 주소를 쓴다.
+ */
 function clientIp(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()
-  return forwarded || (req.socket && req.socket.remoteAddress) || 'unknown'
+  const realIp = String(req.headers['x-real-ip'] || '').trim()
+  if (realIp) return realIp
+  // x-real-ip 가 없으면 x-forwarded-for 의 마지막 값 — 프록시가 직접 붙인 쪽 (앞쪽은 보내는 쪽이 채울 수 있다)
+  const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((hop) => hop.trim()).filter(Boolean)
+  return hops[hops.length - 1] || (req.socket && req.socket.remoteAddress) || 'unknown'
+}
+
+/** 중계 경로가 허용 범위 안인지 — 아니면 false (판정 기준은 위 "중계 범위" 주석) */
+function isProxyPathAllowed(target, subPath) {
+  if (subPath.startsWith('rest/v1/')) {
+    const matched = REST_PATH_PATTERN.exec(subPath)
+    if (!matched) return false
+    const isRpc = Boolean(matched[1])
+    const name = matched[2]
+    if (target === 'order') return !isRpc && ORDER_ALLOWED_TABLES.has(name)
+    return isRpc || !MAIN_DENIED_TABLES.has(name)
+  }
+  if (subPath.startsWith('storage/v1/')) {
+    if (target !== 'main') return false
+    const parts = subPath.split('/')
+    if (parts[2] !== 'object') return false
+    const bucket = STORAGE_OBJECT_VERBS.has(parts[3]) ? parts[4] : parts[3]
+    return MAIN_ALLOWED_BUCKETS.has(bucket)
+  }
+  return false
 }
 
 /**
@@ -505,6 +558,9 @@ function createDbGateway(config, log) {
     if (!PROXY_ALLOWED_SUBPATHS.some((allowed) => subPath.startsWith(allowed)) || subPath.includes('..')) {
       return sendJson(res, 404, { success: false, message: '찾을 수 없습니다.' })
     }
+    if (!isProxyPathAllowed(target, subPath)) {
+      return sendJson(res, 403, { success: false, code: 'FORBIDDEN', message: '이 화면에서 쓸 수 없는 자료입니다.' })
+    }
     const isRead = req.method === 'GET' || req.method === 'HEAD'
     if (!isRead && !isSameOrigin(req)) {
       return sendJson(res, 403, { success: false, code: 'BAD_ORIGIN', message: '허용되지 않은 요청입니다.' })
@@ -579,7 +635,14 @@ function createDbGateway(config, log) {
       return sendJson(res, 400, { success: false, message: '잘못된 주소입니다.' })
     }
     const pathname = url.pathname
-    if (!pathname.startsWith(API_PREFIX)) return next()
+    if (!pathname.startsWith(API_PREFIX)) {
+      // Express 는 주소의 대소문자를 가리지 않는다 — '/API/qz/sign' 도 '/api/qz/sign' 라우트로 간다.
+      // 소문자로 맞췄을 때 /api/ 인 주소는 입장 확인을 건너뛴 채 넘기지 않고 여기서 끊는다.
+      if (pathname.toLowerCase().startsWith(API_PREFIX)) {
+        return sendJson(res, 404, { success: false, message: '찾을 수 없습니다.' })
+      }
+      return next()
+    }
 
     const run = async () => {
       if (pathname.startsWith(AUTH_PREFIX)) return handleAuth(req, res, pathname)
