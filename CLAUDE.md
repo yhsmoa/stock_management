@@ -76,6 +76,8 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **화면 (디자인 v2, 2026-10-07)**: 문의 1건 = 카드 1장 — 왼쪽 168px 레일(날짜·주문·고객·보조 작업) | 본문(상품줄·질문 17px 볼드·답변·AI 초안). 색은 파랑 1개 + 앰버(담당자 확인) 1개, 칩은 테두리형. 전역 액션(새로고침·초안 모두 지우기·AI 답변 생성)은 헤더. 파일: 목록 `components/cs/CustomerInquiryList.tsx`, 초안 상태 `useInquiryAiDrafts.ts`, 박스 `InquiryAiDraftBox.tsx`(textarea 높이는 내용 줄 수에 맞춤), 스타일 `pages/CustomerInquiry.css`(.ci-, 토큰은 `.ci-page` 의 CSS 변수). 페이지 전체가 스크롤(Layout main 이 overflow hidden). 근거 문장 표시는 localStorage `cs_ai_show_reasoning`.
 - 초안의 "처리 도와드렸습니다"는 담당자가 [확정] 전에 실제 취소/반품 접수를 해야 한다 → `requiredAction` 칩. `[담당자: …]` 자리표시가 남아 있으면 확정 버튼이 막힌다.
 - 엔드포인트는 로그인한 사람만 부를 수 있다 (게이트웨이가 `/api/*` 전체에서 세션을 확인).
+- **주문의 지금 상태 (2026-12-28)**: AI 가 문의 글만 보고 답하지 않도록 주문 줄의 상태를 같이 보낸다 — 취소 여부(`canceled` · `cancelCount`, 개인주문 표 또는 발주서) · 고객 출고중지 요청(`stopRequested`) · 반품 접수(`returnRequested`) · 공급 진행 단계(`supplyStage`, 색 점 판정 + 입고 수량). 모으는 곳은 `services/inquiryOrderStateService.ts`, 접수 건 조회는 개인주문 [출고중지] 와 같은 길(`fetchReturnRequests` 최근 60일 → `parseStopRequestReceipts`)이고 미답변 탭을 읽을 때와 초안을 만들 때마다 새로 읽는다. 조회 실패는 '없음' 이 아니라 **모름(null)** — 화면에 안내하고 AI 는 단정하지 않는다. 카드에는 '취소됨' · '출고중지 요청'(앰버) · '반품 접수' 칩. `supplyStage` 값 목록은 서비스의 `InquirySupplyStage` · 서버 `SUPPLY_STAGES` · 규칙서 3장이 셋이 같아야 한다.
+- **운영자가 정한 답변 기준 (2026-12-28, 안녕릴리 1년치 605건을 보고)**: ① 고객이 쿠팡에서 출고중지를 요청한 주문은 문의가 무엇이든 "취소 처리 도와드렸습니다" ② 지연 사유(공급사 휴무 · 재생산 등)는 지어내지 않는다 ③ 반품 왕복배송비 6,000원은 금액과 상관없이 항상 먼저 묻는다 ④ 글로만 온 취소 · 반품 동의는 AI 가 처리하지 않고 담당자가 쿠팡에서 처리한 뒤 [확정]. 쿠팡 Open API 에는 반품 접수를 새로 만드는 API 가 없고, 주문 취소 API 는 결제완료 · 상품준비중만 된다(공식 문서 2026-12-28 확인).
 
 ### 로그인 · DB 게이트웨이 (2026-12-23)
 브라우저 코드(JS)는 누구나 내려받을 수 있어서, DB 키와 로그인 확인을 서버로 옮겼다. 브라우저에는 키가 없고 로그인 쿠키로 이 서버를 거쳐서만 DB 에 닿는다.

@@ -9,6 +9,7 @@
 import React from 'react'
 import type { OnlineInquiry, OrderDetail, OrderLineInfo } from '../../services/csService'
 import type { FulfillmentStatus } from '../../services/orderFulfillmentService'
+import { claimOf, type InquiryClaimStates } from '../../services/inquiryOrderStateService'
 import LinkedText from '../common/LinkedText'
 import { StatusDot, pickLine } from './OrderInfoLine'
 import InquiryAiDraftBox from './InquiryAiDraftBox'
@@ -26,6 +27,8 @@ export interface CustomerInquiryListProps {
   /** 주문번호 → 주문 상세 (undefined=조회중, null=없음) */
   getDetail: (orderId: string) => OrderDetail | null | undefined
   statusMap: Map<number, FulfillmentStatus>
+  /** 고객 출고중지 요청 · 반품 접수 조회 결과 (null = 모름 — 표시하지 않는다) */
+  claimStates: InquiryClaimStates | null
   /** fulfillment 이력 드로어를 열 수 있는 행인지 */
   canOpenFulfillment: (inquiryId: number) => boolean
   answersFor: (inquiry: OnlineInquiry) => Answer[]
@@ -127,14 +130,18 @@ const Rail: React.FC<{
   )
 }
 
-/** 본문 윗줄 — 상품명 · 옵션 · 배송상태(테두리 칩) · fulfillment 상태 */
+/** 본문 윗줄 — 상품명 · 옵션 · 배송상태(테두리 칩) · 취소/접수 표시 · fulfillment 상태 */
 const ProductLine: React.FC<{
   orderId: string
   line: OrderLineInfo | null
   fallbackName: string
+  /** 고객이 쿠팡에서 출고중지(취소)를 요청한 줄 — 담당자 처리가 필요해 앰버 */
+  stopRequested: boolean
+  /** 반품이 접수된 줄 */
+  returnRequested: boolean
   status?: FulfillmentStatus
   onStatusClick?: () => void
-}> = ({ orderId, line, fallbackName, status, onStatusClick }) => (
+}> = ({ orderId, line, fallbackName, stopRequested, returnRequested, status, onStatusClick }) => (
   <div className="ci-product">
     {line ? (
       <>
@@ -143,6 +150,11 @@ const ProductLine: React.FC<{
           {line.optionName && ` · ${line.optionName}`}
         </span>
         {line.statusLabel && <span className="ci-chip">{line.statusLabel}</span>}
+        {line.canceled && <span className="ci-chip">취소됨</span>}
+        {stopRequested && (
+          <span className="ci-chip ci-chip-amber" title="고객이 쿠팡에서 취소(출고중지)를 요청했습니다">출고중지 요청</span>
+        )}
+        {returnRequested && <span className="ci-chip">반품 접수</span>}
       </>
     ) : (
       <span className="ci-product-muted">{orderId ? fallbackName : `주문 없음 · ${fallbackName}`}</span>
@@ -165,7 +177,7 @@ const ProductLine: React.FC<{
 
 const CustomerInquiryList: React.FC<CustomerInquiryListProps> = ({
   rows, loading, progress, page, totalPages, onPageChange,
-  getDetail, statusMap, canOpenFulfillment, answersFor,
+  getDetail, statusMap, claimStates, canOpenFulfillment, answersFor,
   ai, aiEnabled, showReasoning, onReply, onHistory, onCancel, onFulfillment,
 }) => {
   const aiBusy = ai.generating.size > 0
@@ -184,6 +196,7 @@ const CustomerInquiryList: React.FC<CustomerInquiryListProps> = ({
           const draft = ai.drafts.get(r.inquiryId)
           const rowGenerating = ai.generating.has(r.inquiryId)
           const canAi = aiEnabled && !aiBusy && answers.length === 0
+          const claimItemId = line?.vendorItemId ?? ''
 
           return (
             <article key={r.inquiryId} className="ci-card">
@@ -206,6 +219,8 @@ const CustomerInquiryList: React.FC<CustomerInquiryListProps> = ({
                   orderId={orderId}
                   line={line}
                   fallbackName={`상품 ${r.productId}`}
+                  stopRequested={claimOf(claimStates, 'stop', orderId, claimItemId) !== null}
+                  returnRequested={claimOf(claimStates, 'return', orderId, claimItemId) !== null}
                   status={statusMap.get(r.inquiryId)}
                   onStatusClick={canOpenFulfillment(r.inquiryId) ? () => onFulfillment(r.inquiryId) : undefined}
                 />

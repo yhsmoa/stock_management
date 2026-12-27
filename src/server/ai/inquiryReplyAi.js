@@ -50,6 +50,8 @@ const CATEGORY_KEYS = [
   'CONTACT_REQUEST', 'NO_ORDER_INFO', 'COMPLAINT', 'ACK', 'OTHER',
 ]
 const REQUIRED_ACTIONS = ['CANCEL_ORDER', 'STOP_SHIPMENT', 'RETURN_REQUEST']
+/** 공급 진행 단계 (가이드 3장) — renderer/services/inquiryOrderStateService.ts 의 InquirySupplyStage 와 같아야 한다 */
+const SUPPLY_STAGES = ['NOT_ORDERED', 'IN_CART', 'WAITING', 'ARRIVED', 'PACKED', 'SHIPPED', 'CANCELED', 'CHECK']
 
 // ── 요청 오류 (HTTP 상태를 함께 들고 다닌다) ────────────────────────
 class AiRequestError extends Error {
@@ -100,6 +102,8 @@ function buildSystemPrompt() {
 // ══════════════════════════════════════════════════════════════════
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
+/** 확인된 값만 true/false, 그 밖(빠짐 · 조회 실패)은 null = 모름 */
+const triState = (v) => (v === true ? true : v === false ? false : null)
 
 /** items 배열을 검증·정리. 형식이 틀리면 AiRequestError(400) */
 function sanitizeItems(raw) {
@@ -124,6 +128,11 @@ function sanitizeItems(raw) {
           estimatedShippingDate: it.order.estimatedShippingDate ? str(it.order.estimatedShippingDate, 30) : null,
           hasInvoice: Boolean(it.order.hasInvoice),
           shippingCount: Number(it.order.shippingCount) || 0,
+          cancelCount: Number(it.order.cancelCount) || 0,
+          canceled: it.order.canceled === true,
+          stopRequested: triState(it.order.stopRequested),
+          returnRequested: triState(it.order.returnRequested),
+          supplyStage: SUPPLY_STAGES.includes(it.order.supplyStage) ? it.order.supplyStage : null,
         }
       : null
     const previousAnswers = (Array.isArray(it.previousAnswers) ? it.previousAnswers : [])

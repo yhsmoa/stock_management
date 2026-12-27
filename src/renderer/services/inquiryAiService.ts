@@ -9,6 +9,7 @@
    ================================================================ */
 
 import type { OnlineInquiry, OrderDetail, OrderLineInfo } from './csService'
+import type { InquiryOrderState, InquirySupplyStage } from './inquiryOrderStateService'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 export const AI_REPLY_ENDPOINT = '/api/ai/inquiry-replies'
@@ -73,6 +74,15 @@ export interface InquiryAiContext {
     estimatedShippingDate: string | null
     hasInvoice: boolean
     shippingCount: number
+    /** 취소 확정 수량 · 전량 취소 여부 */
+    cancelCount: number
+    canceled: boolean
+    /** 고객이 쿠팡에서 출고중지(취소)를 요청했는지 — null = 모름(조회 실패) */
+    stopRequested: boolean | null
+    /** 반품이 접수돼 있는지 — null = 모름 */
+    returnRequested: boolean | null
+    /** 공급 진행 단계 (가이드 3장) — null = 모름 */
+    supplyStage: InquirySupplyStage | null
   } | null
   /** 이 문의에 이미 달린 답변 (있으면 그 흐름을 잇는다) */
   previousAnswers: string[]
@@ -114,12 +124,14 @@ function pickLine(detail: OrderDetail | null | undefined, vendorItemId: string):
  * @param detail       주문 상세 (undefined=미조회, null=없음)
  * @param answers      이 문의의 답변 목록 (기존 + 이번 세션 제출분)
  * @param sameOrder    같은 주문의 다른 문의 (이전문의 조회 결과)
+ * @param state        주문의 지금 상태 (출고중지 요청 · 반품 접수 · 공급 진행 단계)
  */
 export function buildInquiryAiContext(
   inquiry: OnlineInquiry,
   detail: OrderDetail | null | undefined,
   answers: string[],
   sameOrder: OnlineInquiry[],
+  state: InquiryOrderState,
 ): InquiryAiContext {
   const orderId = String(inquiry.orderIds?.[0] ?? '')
   const line = pickLine(detail, String(inquiry.vendorItemId ?? ''))
@@ -147,6 +159,11 @@ export function buildInquiryAiContext(
           estimatedShippingDate: line.estimatedShippingDate,
           hasInvoice: Boolean(line.invoiceNumber),
           shippingCount: line.shippingCount,
+          cancelCount: line.cancelCount,
+          canceled: line.canceled,
+          stopRequested: state.stopRequested,
+          returnRequested: state.returnRequested,
+          supplyStage: state.supplyStage,
         }
       : null,
     previousAnswers: answers,

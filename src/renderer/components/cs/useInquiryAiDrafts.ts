@@ -8,6 +8,7 @@
 
 import { useCallback, useRef, useState } from 'react'
 import type { OnlineInquiry, OrderDetail } from '../../services/csService'
+import type { InquiryOrderState } from '../../services/inquiryOrderStateService'
 import {
   buildInquiryAiContext,
   generateInquiryReplyDrafts,
@@ -22,6 +23,11 @@ export interface InquiryAiDraftsDeps {
   getAnswers: (inquiry: OnlineInquiry) => string[]
   /** 30일 전체 문의 (이전문의와 같은 캐시) — 같은 주문의 흐름을 AI 에게 준다 */
   loadAllInquiries: () => Promise<OnlineInquiry[]>
+  /**
+   * 주문의 지금 상태를 새로 읽고, 문의 → 상태를 돌려주는 함수를 준다.
+   * (출고중지 요청은 그사이 들어올 수 있어 생성할 때마다 다시 읽는다. 조회 실패는 '모름' 으로 온다)
+   */
+  loadOrderStates: () => Promise<(inquiry: OnlineInquiry) => InquiryOrderState>
   /** 확정 → 쿠팡 전송 (실패 시 throw) */
   submitReply: (inquiry: OnlineInquiry, content: string) => Promise<void>
 }
@@ -80,10 +86,14 @@ export function useInquiryAiDrafts(deps: InquiryAiDraftsDeps): InquiryAiDrafts {
         }
       }
 
+      const orderStateOf = await deps.loadOrderStates()
+
       const items = rows.map((inq) => {
         const orderId = String(inq.orderIds?.[0] ?? '')
         const sameOrder = orderId ? byOrder.get(Number(orderId)) ?? [] : []
-        return buildInquiryAiContext(inq, orderId ? deps.getDetail(orderId) : null, deps.getAnswers(inq), sameOrder)
+        return buildInquiryAiContext(
+          inq, orderId ? deps.getDetail(orderId) : null, deps.getAnswers(inq), sameOrder, orderStateOf(inq),
+        )
       })
 
       const result = await generateInquiryReplyDrafts(items)

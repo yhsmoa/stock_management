@@ -236,6 +236,14 @@ export interface OrderLineInfo {
   status: string                  // 배송상태 코드 (ACCEPT/INSTRUCT/...)
   statusLabel: string             // 배송상태 한글 (STATUS_MAP)
   invoiceNumber: string           // 운송장번호
+  shipmentBoxId: string           // 묶음배송번호 (출고중지 · 반품 접수 건과 맞추는 키)
+  cancelCount: number             // 취소 확정 수량
+  canceled: boolean               // 전량 취소 여부 (쿠팡 canceled 또는 취소 수량 ≥ 주문 수량)
+}
+
+/** 전량 취소 판정 — 쿠팡 표시가 있거나, 취소 수량이 주문 수량을 다 채웠으면 취소 */
+function isFullyCanceled(canceled: unknown, shippingCount: number, cancelCount: number): boolean {
+  return canceled === true || (shippingCount > 0 && cancelCount >= shippingCount)
 }
 
 /** 주문번호별 상세 (라인 목록) */
@@ -306,13 +314,16 @@ export async function fetchOrderDetail(orderId: string): Promise<OrderDetail | n
         const status: string = box?.status ?? ''
         const invoiceNumber: string = box?.invoiceNumber ?? ''
         const orderedAt: string | null = box?.orderedAt || null
+        const shipmentBoxId = String(box?.shipmentBoxId ?? '')
         const orderItems: any[] = Array.isArray(box?.orderItems) ? box.orderItems : []
         for (const item of orderItems) {
+          const shippingCount: number = item?.shippingCount ?? 0
+          const cancelCount: number = item?.cancelCount ?? 0
           lines.push({
             vendorItemId: String(item?.vendorItemId ?? ''),
             sellerProductName: item?.sellerProductName ?? '',
             optionName: item?.sellerProductItemName ?? '',
-            shippingCount: item?.shippingCount ?? 0,
+            shippingCount,
             amount: priceUnits(item?.orderPrice) || priceUnits(item?.salesPrice),
             orderedAt,
             estimatedShippingDate: item?.estimatedShippingDate || null,
@@ -320,6 +331,9 @@ export async function fetchOrderDetail(orderId: string): Promise<OrderDetail | n
             status,
             statusLabel: STATUS_MAP[status] ?? status,
             invoiceNumber,
+            shipmentBoxId,
+            cancelCount,
+            canceled: isFullyCanceled(item?.canceled, shippingCount, cancelCount),
           })
         }
       }
@@ -369,11 +383,13 @@ export async function fetchOrderDetailsMap(
 /** coupang_personal_orders 행 → OrderLineInfo */
 function personalRowToLine(row: any): OrderLineInfo {
   const status: string = row.status ?? ''
+  const shippingCount: number = row.shipping_count ?? 0
+  const cancelCount: number = row.cancel_count ?? 0
   return {
     vendorItemId: String(row.vendor_item_id ?? ''),
     sellerProductName: row.item_name ?? '',   // 등록상품명
     optionName: row.option_name ?? '',         // 옵션명
-    shippingCount: row.shipping_count ?? 0,
+    shippingCount,
     amount: row.order_price_units || row.sales_price_units || 0,
     orderedAt: row.ordered_at ?? null,
     estimatedShippingDate: row.estimated_shipping_date ?? null,
@@ -381,6 +397,9 @@ function personalRowToLine(row: any): OrderLineInfo {
     status,
     statusLabel: STATUS_MAP[status] ?? status,
     invoiceNumber: row.invoice_number ?? '',
+    shipmentBoxId: String(row.shipment_box_id ?? ''),
+    cancelCount,
+    canceled: isFullyCanceled(row.canceled, shippingCount, cancelCount),
   }
 }
 
@@ -399,7 +418,7 @@ export async function fetchPersonalOrderDetailsMap(
     const chunk = ids.slice(i, i + BATCH)
     const { data, error } = await supabase
       .from('coupang_personal_orders')
-      .select('order_id, vendor_item_id, item_name, option_name, shipping_count, sales_price_units, order_price_units, ordered_at, estimated_shipping_date, receiver_name, invoice_number, status')
+      .select('order_id, shipment_box_id, vendor_item_id, item_name, option_name, shipping_count, cancel_count, canceled, sales_price_units, order_price_units, ordered_at, estimated_shipping_date, receiver_name, invoice_number, status')
       .eq('user_id', userId)
       .in('order_id', chunk)
     if (error) {

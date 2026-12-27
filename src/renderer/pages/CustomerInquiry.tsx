@@ -7,6 +7,8 @@
    - 답변 응답자(replyBy)는 계정의 si_users.coupang_user_name 고정 (입력란 없음, 비어 있으면 전송 차단)
    - [AI 답변 생성]: 미답변 행에 예상 답변 초안 → 담당자가 고쳐서 [확정] → 쿠팡 전송
      (초안 상태 components/cs/useInquiryAiDrafts.ts · 규칙 src/server/ai/customerInquiryGuide.md)
+   - 주문의 지금 상태(고객 출고중지 요청 · 반품 접수 · 공급 진행 단계 · 취소)를 카드에 표시하고 AI 에게도 넘긴다
+     (services/inquiryOrderStateService.ts — 접수 건은 미답변 탭을 읽을 때와 초안을 만들 때마다 새로 조회)
    - 디자인 v2 (2026-10-07): 문의 1건 = 카드 1장 — components/cs/CustomerInquiryList.tsx, 스타일 CustomerInquiry.css (.ci-*)
      전역 액션(새로고침 · 초안 모두 지우기 · AI 답변 생성)은 헤더, 행 작업은 카드 왼쪽 레일
    ================================================================ */
@@ -29,6 +31,13 @@ import {
   makeFulfillmentKey,
   type FulfillmentStatus,
 } from '../services/orderFulfillmentService'
+import {
+  fetchInquiryClaimStates,
+  buildInquiryOrderState,
+  deriveSupplyStage,
+  type InquiryClaimStates,
+  type InquirySupplyStage,
+} from '../services/inquiryOrderStateService'
 import { pickLine } from '../components/cs/OrderInfoLine'
 import CustomerInquiryList from '../components/cs/CustomerInquiryList'
 import CustomerInquiryDrawer, { type Answer } from '../components/cs/CustomerInquiryDrawer'
@@ -84,6 +93,10 @@ function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+/** 접수 건(출고중지 요청 · 반품 접수) 조회 실패 안내 — 실패하면 '없음' 이 아니라 '모름' 으로 다룬다 */
+const CLAIM_LOOKUP_FAILED_MSG =
+  '출고중지 요청 · 반품 접수 조회에 실패했습니다. 카드 표시와 AI 초안에 반영되지 않았으니 쿠팡에서 직접 확인해 주세요.'
+
 /** 응답자 ID 미등록 안내 (드로어 · AI 확정 공용) */
 const REPLY_BY_MISSING_MSG =
   '쿠팡 로그인 ID(si_users.coupang_user_name)가 계정에 등록되어 있지 않아 답변을 보낼 수 없습니다. 관리자에게 등록을 요청하세요.'
@@ -116,6 +129,34 @@ const CustomerInquiry: React.FC = () => {
   const orderCacheRef = useRef<Map<string, OrderDetail | null>>(new Map())
   const [, setEnrichVersion] = useState(0) // 캐시 갱신 시 리렌더 트리거
   const [statusMap, setStatusMap] = useState<Map<number, FulfillmentStatus>>(new Map())
+  // inquiryId → 공급 진행 단계 (AI 재료). 초안 생성 시점의 값을 읽도록 ref 로 둔다
+  const supplyStageRef = useRef<Map<number, InquirySupplyStage>>(new Map())
+
+  // ── 접수 건 (고객 출고중지 요청 · 반품 접수) ─────────────────────
+  // null = 아직 안 받았거나 조회 실패 → '모름'
+  const [claimStates, setClaimStates] = useState<InquiryClaimStates | null>(null)
+  const [claimError, setClaimError] = useState('')
+  const claimRequestRef = useRef(0) // 늦게 온 응답이 새 결과를 덮지 않게
+
+  /** 접수 건을 새로 읽는다 — 실패하면 null(모름) 을 돌려주고 안내를 띄운다 */
+  const refreshClaimStates = useCallback(async (): Promise<InquiryClaimStates | null> => {
+    const requestId = ++claimRequestRef.current
+    try {
+      const states = await fetchInquiryClaimStates()
+      if (requestId === claimRequestRef.current) {
+        setClaimStates(states)
+        setClaimError('')
+      }
+      return states
+    } catch (e) {
+      console.error('[고객문의] 출고중지 요청 · 반품 접수 조회 실패:', e)
+      if (requestId === claimRequestRef.current) {
+        setClaimStates(null)
+        setClaimError(CLAIM_LOOKUP_FAILED_MSG)
+      }
+      return null
+    }
+  }, [])
 
   // ── 드로어(답변/이전문의) 상태 ──────────────────────────────────
   const [drawer, setDrawer] = useState<{ mode: DrawerMode; inquiry: OnlineInquiry } | null>(null)
@@ -172,12 +213,15 @@ const CustomerInquiry: React.FC = () => {
     setPage(1)
     setStatusMap(new Map())
     setItemInfoMap(new Map())
+    supplyStageRef.current = new Map()
     try {
       const result = await fetchOnlineInquiries30d(answeredType, (done, total) => {
         setProgress(`조회 중... ${done}/${total} 구간`)
       })
       setRows(result)
       setLastLoadedAt(new Date())
+      // 접수 건은 답해야 할 문의(미답변)에만 쓴다 — 목록 표시를 기다리게 하지 않는다
+      if (answeredType === 'NOANSWER' && result.length > 0) void refreshClaimStates()
     } catch (err: any) {
       console.error('[고객문의] 조회 실패:', err)
       setError(`조회 실패: ${err?.message ?? err}`)
@@ -186,7 +230,7 @@ const CustomerInquiry: React.FC = () => {
       setLoading(false)
       setProgress('')
     }
-  }, [])
+  }, [refreshClaimStates])
 
   // 탭 변경 시 재조회
   useEffect(() => {
@@ -251,12 +295,26 @@ const CustomerInquiry: React.FC = () => {
   }, [resolveReplyBy])
 
   // ── AI 예상 답변 초안 ───────────────────────────────────────────
+  /** 초안 생성 직전 — 접수 건을 새로 읽고, 문의 → 주문 상태를 돌려주는 함수를 준다 */
+  const loadOrderStates = useCallback(async () => {
+    const states = await refreshClaimStates()
+    return (inq: OnlineInquiry) => {
+      const orderId = String(inq.orderIds?.[0] ?? '')
+      const detail = orderId ? orderCacheRef.current.get(orderId) : null
+      const line = detail ? pickLine(detail, String(inq.vendorItemId ?? '')) : null
+      return buildInquiryOrderState(
+        states, orderId, line?.vendorItemId ?? '', supplyStageRef.current.get(inq.inquiryId) ?? null,
+      )
+    }
+  }, [refreshClaimStates])
+
   const aiDeps = useMemo(() => ({
     getDetail: (orderId: string) => orderCacheRef.current.get(orderId),
     getAnswers: (inq: OnlineInquiry) => answersFor(inq).map((a) => a.content),
     loadAllInquiries,
+    loadOrderStates,
     submitReply: sendReply,
-  }), [answersFor, loadAllInquiries, sendReply])
+  }), [answersFor, loadAllInquiries, loadOrderStates, sendReply])
   const ai = useInquiryAiDrafts(aiDeps)
 
   // ── '답변' → 드로어 열기 ────────────────────────────────────────
@@ -339,6 +397,7 @@ const CustomerInquiry: React.FC = () => {
         if (cancelled) return
 
         const sMap = new Map<number, FulfillmentStatus>()
+        const stageMap = new Map<number, InquirySupplyStage>()
         const iMap = new Map<number, FfItemInfo>()
         for (const inq of pageRows) {
           const oid = String(inq.orderIds?.[0] ?? '')
@@ -346,15 +405,15 @@ const CustomerInquiry: React.FC = () => {
           const detail = orderCacheRef.current.get(oid)
           const line = detail ? pickLine(detail, vId) : null
           const qty = line?.shippingCount ?? 0
-          sMap.set(
-            inq.inquiryId,
-            deriveFulfillmentStatus(oid, vId, qty, {
-              aggMap: fdata.aggMap,
-              itemAggMap: fdata.itemAggMap,
-              orderItemsMap: fdata.orderItemsMap,
-              cartKeys,
-            }),
-          )
+          const ffStatus = deriveFulfillmentStatus(oid, vId, qty, {
+            aggMap: fdata.aggMap,
+            itemAggMap: fdata.itemAggMap,
+            orderItemsMap: fdata.orderItemsMap,
+            cartKeys,
+          })
+          sMap.set(inq.inquiryId, ffStatus)
+          // 주문번호가 있는 문의만 — 없는 문의는 공급 단계를 말할 주문이 없다
+          if (oid) stageMap.set(inq.inquiryId, deriveSupplyStage(ffStatus, fdata.aggMap.get(makeFulfillmentKey(oid, vId))))
 
           // ── fulfillment 이력 드로어용 itemIds (ft_order_items) 매핑 ──
           const details = fdata.orderItemsMap.get(makeFulfillmentKey(oid, vId)) ?? []
@@ -373,6 +432,7 @@ const CustomerInquiry: React.FC = () => {
         if (!cancelled) {
           setStatusMap(sMap)
           setItemInfoMap(iMap)
+          supplyStageRef.current = stageMap
         }
       } catch (e) {
         console.error('[고객문의] fulfillment 상태 조회 실패:', e)
@@ -465,6 +525,7 @@ const CustomerInquiry: React.FC = () => {
         {/* ── 상태 메시지 ──────────────────────────────────────────── */}
         {error && <div className="ci-error">{error}</div>}
         {ai.generateError && <div className="ci-error">{ai.generateError}</div>}
+        {aiEnabled && claimError && <div className="ci-error">{claimError}</div>}
 
         {/* ── 카드 목록 ────────────────────────────────────────────── */}
         <CustomerInquiryList
@@ -476,6 +537,7 @@ const CustomerInquiry: React.FC = () => {
           onPageChange={changePage}
           getDetail={getDetail}
           statusMap={statusMap}
+          claimStates={aiEnabled ? claimStates : null}
           canOpenFulfillment={canOpenFulfillment}
           answersFor={answersFor}
           ai={ai}
