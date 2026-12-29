@@ -121,6 +121,14 @@
   color: #fff;
 }
 
+/* ── [이동] 이 잠긴 이유 (버튼 왼쪽) ──────────────────────────── */
+.smv-move-hint {
+  margin-right: 6px;
+  font-size: 13px;
+  color: #6B7280;
+  white-space: nowrap;
+}
+
 /* ── 안내 한 줄 (스캔 · 이동 결과) ───────────────────────────── */
 .smv-notice {
   flex-shrink: 0;

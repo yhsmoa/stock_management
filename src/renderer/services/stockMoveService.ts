@@ -38,8 +38,39 @@ export interface StockMovePlan {
 
 // ── 위치 · 수량 ───────────────────────────────────────────────────
 
-/** 스캔 · 입력한 위치 — 앞뒤 공백만 뗀다 (대소문자 · 안쪽 공백은 재고에 적힌 그대로 비교) */
+/** 스캔 · 입력한 위치 — 앞뒤 공백만 뗀다 (안쪽 공백은 재고에 적힌 그대로 비교) */
 export const normalizeLocation = (v: string): string => v.trim()
+
+/**
+ * 스캔 · 입력한 위치를 어느 글자로 읽을지 (2026-12-29 — 손으로 친 'h01' 이 'H01' 을 못 찾고,
+ * 받는 위치에서는 'H01' 과 별개인 새 위치 'h01' 이 생기던 문제)
+ *   found     : 재고에 있는 위치 — 그 글자 그대로 쓴다
+ *   new       : 재고에 없는 위치 — 대문자로 바꿔 쓴다 (지금 재고의 위치는 전부 대문자)
+ *   ambiguous : 대소문자만 다른 위치가 둘 이상인데 입력과 똑같은 것은 없다 — 고르지 않는다
+ */
+export type LocationResolution =
+  | { kind: 'found'; location: string; rows: Stock[] }
+  | { kind: 'new'; location: string }
+  | { kind: 'ambiguous'; candidates: string[] }
+
+/**
+ * candidates = 입력과 대소문자만 다른 위치까지 포함한 재고 (StockService.getStocksByLocationIgnoreCase).
+ *   입력과 똑같은 위치가 있으면 그 위치만 (대소문자만 다른 위치가 따로 있어도 섞지 않는다).
+ */
+export function resolveScannedLocation(input: string, candidates: readonly Stock[]): LocationResolution {
+  const typed = normalizeLocation(input)
+  const exact = candidates.filter(r => (r.location ?? '') === typed)
+  if (exact.length > 0) return { kind: 'found', location: typed, rows: exact }
+
+  const names = Array.from(new Set(candidates.map(r => r.location ?? ''))).sort()
+  if (names.length === 0) return { kind: 'new', location: typed.toUpperCase() }
+  if (names.length === 1) return { kind: 'found', location: names[0], rows: [...candidates] }
+  return { kind: 'ambiguous', candidates: names }
+}
+
+/** 대소문자만 다른 위치가 여럿일 때의 안내 */
+export const ambiguousLocationText = (input: string, candidates: readonly string[]): string =>
+  `'${normalizeLocation(input)}' 와 대소문자만 다른 위치가 여러 개 있습니다 (${candidates.join(', ')}). 재고에 적힌 글자 그대로 입력하세요.`
 
 /** 재고 행의 수량 (null → 0) */
 export const stockQtyOf = (row: Stock): number => row.qty ?? 0
@@ -231,9 +262,10 @@ const errorField = (e: unknown, key: 'code' | 'message'): string => {
 /** 조회 · 이동 오류 → 화면 문구 */
 export function moveErrorText(e: unknown): string {
   const code = errorField(e, 'code')
-  // PostgREST: 함수를 찾지 못함 — SQL 파일을 아직 실행하지 않은 DB
+  // PostgREST: 함수를 찾지 못함 — docs/sql/2026-12-12_si_stocks_move.sql 을 아직 실행하지 않은 DB.
+  // 작업자가 읽는 문구라 파일 이름은 넣지 않는다 (운영 DB 에는 2026-12-29 에 실행했다)
   if (code === 'PGRST202') {
-    return 'DB 에 재고 이동 기능이 아직 없습니다 (docs/sql/2026-12-12_si_stocks_move.sql 을 실행해야 합니다).'
+    return '재고 이동 기능이 아직 준비되지 않았습니다. 관리자에게 알려 주세요.'
   }
   return errorField(e, 'message') || (e instanceof Error ? e.message : String(e))
 }

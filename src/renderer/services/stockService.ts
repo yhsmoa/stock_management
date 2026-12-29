@@ -653,6 +653,34 @@ export class StockService {
   }
 
   /**
+   * 스캔 · 입력한 위치와 대소문자만 다른 위치까지 포함한 재고 (이 계정 것만 · 실패 시 throw)
+   *   - 위치를 손으로 칠 때 'h01' 과 'H01' 을 같은 위치로 찾기 위한 조회다. 어느 글자를 쓸지는
+   *     stockMoveService.resolveScannedLocation 이 정한다 (여기는 후보 행만 모은다).
+   *   - ilike 로 좁힌 뒤 글자를 다시 비교한다 — PostgREST 는 `*` 도 와일드카드로 읽고
+   *     이스케이프할 방법이 없어서, 조회가 넓게 잡혀도 결과가 틀리지 않게 한다.
+   */
+  static async getStocksByLocationIgnoreCase(userId: string, location: string): Promise<Stock[]> {
+    const pattern = location.replace(/[\\%_]/g, ch => `\\${ch}`)   // LIKE 특수문자는 글자 그대로
+    const target = location.toLowerCase()
+    const all: Stock[] = []
+    for (let from = 0; ; from += STOCK_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('si_stocks')
+        .select('*')
+        .eq('user_id', userId)
+        .ilike('location', pattern)
+        .order('barcode', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + STOCK_PAGE_SIZE - 1)
+      if (error) throw error
+      const rows = (data ?? []) as Stock[]
+      all.push(...rows.filter(r => (r.location ?? '').toLowerCase() === target))
+      if (rows.length < STOCK_PAGE_SIZE) break
+    }
+    return all
+  }
+
+  /**
    * 재고 이동 실행 — 전부 옮기거나 하나도 옮기지 않는다 (실패 시 throw)
    *   오류 글자를 화면 문구로 바꾸는 일은 stockMoveService.moveErrorText.
    */

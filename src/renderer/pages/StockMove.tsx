@@ -73,6 +73,10 @@ const StockMove: React.FC = () => {
           <h1 className="purchase-title">재고 이동</h1>
         </div>
         <div className="purchase-toolbar-right">
+          {/* [이동] 이 잠긴 이유 — 마우스를 올리지 않아도 보이게 (2026-12-29) */}
+          {!s.canMove && s.moveBlockedReason && (
+            <span className="smv-move-hint" role="status">{s.moveBlockedReason}</span>
+          )}
           <button
             className="purchase-btn smv-move-btn"
             onClick={() => void s.move()}
