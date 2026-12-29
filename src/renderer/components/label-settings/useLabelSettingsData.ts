@@ -28,6 +28,8 @@ export interface LabelSettingsData {
   /** 로그인 계정 — 0개(조회 전/실패) 또는 1개 */
   users: LabelUser[];
   loading: boolean;
+  /** 마지막 템플릿 조회가 실패했는지 (목록은 그 전 값 그대로) */
+  loadError: boolean;
   qzOk: boolean | null;
   /** 이 PC 의 프린터 (이름 + 해상도) */
   qzPrinters: PrinterInfo[];
@@ -39,6 +41,7 @@ export function useLabelSettingsData(): LabelSettingsData {
   const [templates, setTemplates] = useState<LabelTemplate[]>([]);
   const [users, setUsers] = useState<LabelUser[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const [qzOk, setQzOk] = useState<boolean | null>(null);
   const [qzPrinters, setQzPrinters] = useState<PrinterInfo[]>([]);
@@ -46,12 +49,15 @@ export function useLabelSettingsData(): LabelSettingsData {
   const myId = getCurrentLabelAccount()?.id ?? '';
 
   // ── 템플릿 ──
+  //    실패하면 목록을 비우지 않고 loadError 로 알린다 — "템플릿이 없습니다" 와 구분 (화면에 [다시 시도])
   const reloadTemplates = useCallback(async () => {
     setLoading(true);
     try {
       setTemplates(await fetchLabelTemplates(myId));
+      setLoadError(false);
     } catch (err) {
       console.error('템플릿 조회 오류:', err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -92,7 +98,7 @@ export function useLabelSettingsData(): LabelSettingsData {
   }, [refreshQz]);
 
   return useMemo(
-    () => ({ templates, users, loading, qzOk, qzPrinters, reloadTemplates, refreshQz }),
-    [templates, users, loading, qzOk, qzPrinters, reloadTemplates, refreshQz]
+    () => ({ templates, users, loading, loadError, qzOk, qzPrinters, reloadTemplates, refreshQz }),
+    [templates, users, loading, loadError, qzOk, qzPrinters, reloadTemplates, refreshQz]
   );
 }

@@ -77,6 +77,22 @@
   background: #fffbeb;
 }
 
+/* 꺼져 있을 때의 배지는 버튼 — 눌러서 다시 연결 */
+.ls-qz-retry {
+  cursor: pointer;
+  font-family: inherit;
+  line-height: normal;
+}
+.ls-qz-retry:hover { background: #fef3c7; }
+
+/* 머리 오른쪽 — [삭제] 를 [저장] 과 떨어뜨리는 세로 구분선 */
+.ls-header-sep {
+  width: 1px;
+  height: 20px;
+  background: #d1d5db;
+  margin: 0 2px;
+}
+
 .ls-dirty {
   font-size: 12px;
   color: #b45309;
@@ -122,6 +138,42 @@
   padding-right: 2px;
 }
 
+/* ── 왼쪽 칸 — 높이를 나눠 쓴다: 템플릿 보드는 안에서 스크롤, 요소 목록은 늘 아래에 보인다 ── */
+.ls-col-left { overflow: hidden; }
+
+.ls-col-left .ls-board {
+  flex: 1 1 0;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+}
+
+.ls-col-left .ls-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 스크롤 막대가 내용에 붙지 않게 패널 여백 안쪽으로 */
+  margin-right: -8px;
+  padding-right: 8px;
+}
+
+/* 보드가 스크롤하므로 목록 자체의 높이 제한은 풀어 이중 스크롤을 없앤다 */
+.ls-col-left .ls-list-items { max-height: none; }
+
+.ls-col-left .ls-el-panel {
+  flex: 0 1 auto;
+  max-height: 45%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ls-col-left .ls-el-list {
+  max-height: none;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .ls-col-center {
   overflow: hidden;
   background: #fff;
@@ -130,8 +182,15 @@
   gap: 0;
 }
 
-/* 1400px 아래에서는 오른쪽 칸을 접어 2분할로 */
+/* 1400px 아래 — 3분할은 그대로 두고 양옆 칸만 줄인다 (1300px 안팎 노트북 화면) */
 @media (max-width: 1400px) {
+  .ls-workspace {
+    grid-template-columns: 280px minmax(0, 1fr) 300px;
+  }
+}
+
+/* 1100px 아래 — 오른쪽 칸(속성)을 아래 줄로. 입력 칸이 화면 끝까지 늘어나지 않게 폭을 묶는다 */
+@media (max-width: 1100px) {
   .ls-workspace {
     grid-template-columns: 280px minmax(0, 1fr);
     grid-template-rows: 1fr auto;
@@ -140,8 +199,10 @@
     grid-column: 1 / -1;
     max-height: 320px;
   }
+  .ls-col-right > .ls-panel { max-width: 720px; }
 }
 
+/* 900px 아래 — 한 줄로 쌓는다. 칸 높이가 내용만큼이 되므로 왼쪽 칸의 높이 나누기를 푼다 */
 @media (max-width: 900px) {
   .ls-content {
     height: auto;
@@ -149,6 +210,14 @@
   .ls-workspace {
     grid-template-columns: 1fr;
   }
+  .ls-col-left { overflow: visible; }
+  .ls-col-left .ls-board { flex: 0 0 auto; min-height: 0; }
+  .ls-col-left .ls-tab-body { overflow: visible; margin-right: 0; padding-right: 0; }
+  .ls-col-left .ls-list-items { max-height: 260px; }
+  .ls-col-left .ls-el-panel { max-height: none; }
+  .ls-col-left .ls-el-list { max-height: 240px; }
+  .ls-col-left > .ls-panel,
+  .ls-col-right > .ls-panel { max-width: 720px; }
 }
 
 /* ============================================================ */
@@ -704,6 +773,15 @@
 .ls-el-tool.ls-el-del { color: #ef4444; font-size: 15px; }
 .ls-el-tool.ls-el-del:hover { background: #fee2e2; }
 
+/* 줄 버튼 — 켜진 숨김 · 잠금(.is-on)은 늘 보이고, 나머지(.is-optional)는
+   마우스를 올렸거나 · 선택됐거나 · 키보드 포커스가 줄 안에 있을 때만 (이름 자리를 넓게) */
+.ls-el-tool.is-on { color: #2563eb; }
+.ls-el-row .ls-el-tool.is-optional { display: none; }
+.ls-el-row:hover .ls-el-tool.is-optional,
+.ls-el-row.active .ls-el-tool.is-optional,
+.ls-el-row:focus-within .ls-el-tool.is-optional { display: inline-block; }
+.ls-el-row:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+
 .ls-props-panel { flex: 0 0 auto; }
 
 /* ============================================================ */
@@ -919,7 +997,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   bottom: 32px;
   transform: translateX(-50%);
   z-index: 3000;
-  padding: 11px 20px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 12px 11px 20px;
   border-radius: 8px;
   font-size: 13.5px;
   color: #fff;
@@ -930,3 +1011,46 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .ls-toast.ok { background: #16a34a; }
 .ls-toast.err { background: #dc2626; }
+
+/* 토스트 닫기 — 오류 토스트는 자동으로 닫히지 않는다 */
+.ls-toast-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+  opacity: 0.8;
+  font-family: inherit;
+}
+.ls-toast-close:hover { opacity: 1; }
+
+/* ============================================================ */
+/* 프린터 탭 — 새 PC 설정 방법                                     */
+/* ============================================================ */
+.ls-setup {
+  margin-top: 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #f9fafb;
+}
+
+.ls-setup summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: #111;
+  cursor: pointer;
+}
+
+.ls-setup ol {
+  margin: 8px 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #374151;
+  line-height: 1.55;
+}
+
+.ls-setup li + li { margin-top: 4px; }
+.ls-setup li { word-break: keep-all; overflow-wrap: anywhere; }

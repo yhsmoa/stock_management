@@ -176,12 +176,13 @@ const LabelCanvas: React.FC<LabelCanvasProps> = ({
         return;
       }
 
-      // 이미 여러 개가 선택돼 있고 그중 하나를 그대로 끌면 전체 이동, 아니면 단일 선택으로 교체
-      const ids =
-        mode === 'move' && selectedIds.length > 1 && selectedIds.includes(el.id)
-          ? selectedIds
-          : [el.id];
-      if (ids.length === 1) onSelect(ids);
+      // 이미 여러 개가 선택돼 있고 그중 하나를 그대로 끌면 전체 이동, 아니면 단일 선택으로 교체.
+      // 함께 선택된 잠긴 요소는 움직이지 않는다 (Shift/Ctrl+클릭으로는 잠긴 요소도 선택에 들어간다)
+      const groupMove = mode === 'move' && selectedIds.length > 1 && selectedIds.includes(el.id);
+      const ids = groupMove
+        ? selectedIds.filter((id) => !template.layout.find((x) => x.id === id)?.locked)
+        : [el.id];
+      if (!groupMove) onSelect(ids);
 
       const origins = new Map<string, { x_mm: number; y_mm: number }>();
       const elBoxes = new Map<string, ElementBox>();
@@ -281,18 +282,21 @@ const LabelCanvas: React.FC<LabelCanvasProps> = ({
       const swap = o.rotate === 90 || o.rotate === 270;
       const elW = swap ? screenH : screenW;
       const elH = swap ? screenW : screenH;
+      // 요소 고유 축으로 본 "끈 방향" — 90/270° 면 화면 가로가 요소 높이다 (2026-12-29: 회전한 바코드 · QR 핸들)
+      const elResizeW = swap ? resizeH : resizeW;
+      const elResizeH = swap ? resizeW : resizeH;
 
       let patch: ElementPatch | null = null;
       if (o.type === 'text') {
         patch = { max_w_mm: tidy(Math.max(2, elW)) };
         // 높이를 끌면 한 줄 텍스트도 영역(상자)이 된다
-        if (isTextBox(o) || resizeH) patch.h_mm = tidy(Math.max(1, elH));
+        if (isTextBox(o) || elResizeH) patch.h_mm = tidy(Math.max(1, elH));
       } else if (o.type === 'barcode') {
         patch = {};
-        if (resizeH) patch.h_mm = tidy(Math.max(2, elH));
-        if (resizeW) patch.max_w_mm = tidy(Math.max(2, elW)); // 정렬 기준 영역 폭
+        if (elResizeH) patch.h_mm = tidy(Math.max(2, elH));
+        if (elResizeW) patch.max_w_mm = tidy(Math.max(2, elW)); // 정렬 기준 영역 폭
       } else if (o.type === 'qr') {
-        if (resizeW) patch = { max_w_mm: tidy(Math.max(2, elW)) };
+        if (elResizeW) patch = { max_w_mm: tidy(Math.max(2, elW)) };
       } else if (o.type === 'box' || o.type === 'line') {
         patch = { w_mm: tidy(Math.max(0.2, elW)), h_mm: tidy(Math.max(0.1, elH)) };
       } else if (o.type === 'image') {
@@ -553,7 +557,13 @@ const LabelCanvas: React.FC<LabelCanvasProps> = ({
               const el = singleSelected;
               const box = boxes.get(el.id);
               if (!box) return null;
-              const rotated = !!el.rotate;
+              // 90/270° 면 요소의 높이 축이 화면 가로 — 핸들 자리와 모드를 바꿔 단다 (계산은 handleMove 가 되돌린다)
+              const swap = el.rotate === 90 || el.rotate === 270;
+              const eastMid = () => handle(box.x_mm + box.w_mm, box.y_mm + box.h_mm / 2, 'resize-e', 'ew-resize');
+              const southMid = () => handle(box.x_mm + box.w_mm / 2, box.y_mm + box.h_mm, 'resize-s', 'ns-resize');
+              /** 요소 높이 축 핸들 · 요소 폭 축 핸들 */
+              const heightHandle = () => (swap ? eastMid() : southMid());
+              const widthHandle = () => (swap ? southMid() : eastMid());
 
               const handle = (cx: number, cy: number, mode: DragMode, cursor: string) => (
                 <rect
@@ -580,16 +590,14 @@ const LabelCanvas: React.FC<LabelCanvasProps> = ({
                       {handle(box.x_mm + box.w_mm, box.y_mm + box.h_mm, 'resize-se', 'nwse-resize')}
                     </>
                   )}
-                  {/* 바코드: 아래(높이) · 오른쪽(정렬 영역 폭, 정렬이 켜진 경우) */}
-                  {!el.locked && !rotated && el.type === 'barcode' && (
+                  {/* 바코드: 높이(막대 길이) · 정렬 영역 폭(정렬이 켜진 경우) — 회전하면 화면에서 자리가 바뀐다 */}
+                  {!el.locked && el.type === 'barcode' && (
                     <>
-                      {handle(box.x_mm + box.w_mm / 2, box.y_mm + box.h_mm, 'resize-s', 'ns-resize')}
-                      {(el.align ?? 'left') !== 'left' &&
-                        handle(box.x_mm + box.w_mm, box.y_mm + box.h_mm / 2, 'resize-e', 'ew-resize')}
+                      {heightHandle()}
+                      {(el.align ?? 'left') !== 'left' && widthHandle()}
                     </>
                   )}
-                  {!el.locked && !rotated && el.type === 'qr' && (el.align ?? 'left') !== 'left' &&
-                    handle(box.x_mm + box.w_mm, box.y_mm + box.h_mm / 2, 'resize-e', 'ew-resize')}
+                  {!el.locked && el.type === 'qr' && (el.align ?? 'left') !== 'left' && widthHandle()}
                   {!el.locked && (el.type === 'box' || el.type === 'line' || el.type === 'image') &&
                     handle(box.x_mm + box.w_mm, box.y_mm + box.h_mm, 'resize-se', 'nwse-resize')}
                 </g>

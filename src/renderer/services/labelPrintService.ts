@@ -5,6 +5,7 @@ import { getLocalPrinter } from '../utils/label/localPrinterMap';
 import {
   accountFieldsToLabelData,
   audienceOfItem,
+  templateAudiences,
   templateHasAudience,
   type LabelAudience,
   type LabelData,
@@ -98,7 +99,9 @@ function toLabelData(it: LabelPrintItem, account: LabelUser | null): LabelData {
 // ============================================================
 // 템플릿 자동 선택 — (사업자 + 종류 + 대상)
 //   사용자 기본 → 공용 기본 → 사용자 첫째 → 공용 첫째. 그 대상을 가진 템플릿만 후보.
-//   대상을 주지 않으면 대상으로 거르지 않는다 (박스 라벨 — 성인/키즈가 없다).
+//   기본 단계 안에 기본이 여럿이면 대상이 더 좁은(대상 수가 적은) 것 먼저, 같으면 만든 순
+//     (2026-12-29 — 성인·키즈 겸용 기본 + 키즈 전용 기본 → 키즈는 전용, 성인은 겸용)
+//   대상을 주지 않으면 대상으로 거르지도, 좁은 것을 앞세우지도 않는다 (박스 라벨 — 성인/키즈가 없다).
 //   (출처는 조회 단계에서 이미 걸러져 있다)
 // ============================================================
 export function pickTemplate(
@@ -113,10 +116,15 @@ export function pickTemplate(
   const isSpecificallyFor = (t: LabelTemplate) =>
     !!t.user_ids && t.user_ids.length > 0 && userId != null && t.user_ids.includes(userId);
   const isShared = (t: LabelTemplate) => !t.user_ids || t.user_ids.length === 0;
+  // sort 는 안정 정렬 — 대상 수가 같으면 원래 순서(만든 순)를 지킨다
+  const defaults = candidates.filter((t) => t.is_default);
+  if (audience != null) {
+    defaults.sort((a, b) => templateAudiences(a).length - templateAudiences(b).length);
+  }
 
   return (
-    candidates.find((t) => t.is_default && isSpecificallyFor(t)) ??
-    candidates.find((t) => t.is_default && isShared(t)) ??
+    defaults.find((t) => isSpecificallyFor(t)) ??
+    defaults.find((t) => isShared(t)) ??
     candidates.find((t) => isSpecificallyFor(t)) ??
     candidates.find((t) => isShared(t)) ??
     null

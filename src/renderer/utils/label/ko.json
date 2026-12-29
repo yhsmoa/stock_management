@@ -6,12 +6,15 @@
       "qzOk": "QZ Tray 연결됨",
       "qzOff": "QZ Tray 미실행",
       "cert": "⬇ 인증서 (override.crt)",
-      "certTitle": "QZ Tray 인증서(override.crt) 내려받기 — qz-tray.exe 와 같은 폴더에 넣고 QZ Tray 재시작",
+      "certTitle": "QZ Tray 인증서(override.crt) 내려받기 — 설정 방법은 프린터 탭의 [새 PC 설정 방법]",
       "dirty": "● 저장 안 됨",
       "testPrint": "테스트 출력",
       "delete": "삭제",
       "save": "저장 (Ctrl+S)",
-      "saving": "저장 중…"
+      "saving": "저장 중…",
+      "qzRetry": "눌러서 QZ Tray 에 다시 연결",
+      "testPrintNeedQz": "QZ Tray 에 연결돼야 테스트 출력할 수 있습니다. 머리의 QZ 배지를 눌러 다시 연결하세요.",
+      "testPrintChecking": "QZ Tray 연결을 확인하는 중입니다."
     },
     "toast": {
       "nameRequired": "템플릿 이름을 입력해주세요.",
@@ -23,18 +26,39 @@
       "deleteError": "삭제 중 오류가 발생했습니다.",
       "saveBeforePrinter": "먼저 저장해야 이 PC 의 프린터를 지정할 수 있습니다.",
       "printerNotSet": "\"{{name}}\" 템플릿에 이 PC 의 프린터가 지정되지 않았습니다. {{help}}",
-      "testSent": "테스트 라벨을 전송했습니다."
+      "testSent": "테스트 라벨을 전송했습니다.",
+      "loginRequired": "로그인 정보가 없어 새 템플릿을 만들 수 없습니다. 다시 로그인해주세요.",
+      "invalidSpec": "저장하지 못했습니다 — {{list}}",
+      "testBuildFailed": "인쇄 명령을 만들지 못했습니다. 요소(이미지·바코드)를 확인해주세요.",
+      "testPrinterMissing": "이 PC 에서 프린터 \"{{printer}}\" 를 찾지 못했습니다. 프린터 탭에서 프린터를 다시 지정해주세요.",
+      "testSendFailed": "프린터 \"{{printer}}\" 로 보내지 못했습니다. 프린터 전원·연결을 확인해주세요.",
+      "certSaved": "override.crt 를 내려받았습니다. 프린터 탭의 [새 PC 설정 방법] 대로 넣어 주세요.",
+      "certSession": "로그인이 만료돼 인증서를 받지 못했습니다. 다시 로그인한 뒤 받아 주세요.",
+      "certMissing": "서버에 QZ 인증서가 설정되어 있지 않습니다. 관리자에게 문의해주세요.",
+      "certInvalid": "서버가 인증서가 아닌 응답을 보냈습니다. 잠시 후 다시 받아 주세요.",
+      "certNetwork": "서버에 연결하지 못해 인증서를 받지 못했습니다. 인터넷 연결을 확인해주세요.",
+      "close": "닫기"
+    },
+    "spec": {
+      "width": "가로는 {{min}}mm 이상이어야 합니다",
+      "height": "세로는 {{min}}mm 이상이어야 합니다",
+      "gap": "라벨 간격(GAP)은 {{min}}mm 이상이어야 합니다",
+      "blackmark": "블랙마크 높이는 {{min}}mm 이상이어야 합니다",
+      "density": "인쇄 농도는 {{min}}~{{max}} 사이 정수이거나 비워 두어야 합니다",
+      "speed": "속도는 {{above}} 보다 크고 {{max}} 이하이거나 비워 두어야 합니다"
     },
     "confirm": {
       "discard": "저장하지 않은 변경사항이 있습니다. 버리고 이동할까요?",
       "delete": "\"{{name}}\" 템플릿을 삭제할까요?",
+      "deleteShared": "\"{{name}}\" 은 공용 템플릿입니다. 삭제하면 모든 계정에서 사라지고 그 계정들의 인쇄에서도 더 이상 쓸 수 없습니다.\n그래도 삭제할까요?",
+      "unshare": "\"{{name}}\" 은 지금 공용 템플릿입니다. 내 계정 전용으로 바꾸면 다른 계정의 목록과 인쇄에서 사라집니다.\n이대로 저장할까요?",
       "dpiMismatch": "프린터 \"{{printer}}\" 는 {{printerDpi}}dpi 인데 템플릿은 {{tplDpi}}dpi 입니다.\n라벨이 {{dir}} 찍힙니다. 그래도 출력할까요?",
       "dpiSmaller": "작게",
       "dpiLarger": "크게"
     },
     "newName": {
-      "barcode": "새 바코드 라벨",
-      "care": "새 케어라벨",
+      "barcode": "새 라벨 스티커",
+      "care": "새 케어 라벨",
       "box": "새 박스 라벨"
     },
     "empty": {
@@ -60,53 +84,46 @@
       "needPickSample": "템플릿을 선택하면 미리보기 데이터를 편집할 수 있습니다."
     },
     "types": {
-      "barcode": "바코드 감열지",
-      "care": "케어라벨",
+      "barcode": "라벨 스티커",
+      "care": "케어 라벨",
       "box": "박스 라벨"
-    },
-    "typeShort": {
-      "barcode": "바코드",
-      "care": "케어",
-      "box": "박스"
     },
     "list": {
       "allTypes": "전체 종류",
-      "allUsers": "전체 사용자",
       "shared": "공용",
       "filterAll": "전체",
       "mine": "내 템플릿",
-      "newBarcode": "+ 바코드",
-      "newCare": "+ 케어라벨",
+      "newBarcode": "+ 라벨 스티커",
+      "newCare": "+ 케어 라벨",
       "newBox": "+ 박스 라벨",
       "loading": "불러오는 중…",
       "empty": "템플릿이 없습니다. 위 버튼으로 새로 만드세요.",
+      "loadFailed": "템플릿 목록을 불러오지 못했습니다.",
+      "retry": "다시 시도",
       "default": "기본",
       "noDescription": "설명 없음",
-      "assignedUser": "지정 사용자",
-      "nUsers": "{{n}}명 전용"
+      "assignedUser": "다른 계정 전용"
     },
     "info": {
       "name": "템플릿 이름",
       "namePh": "예) 여성 상의 케어라벨",
       "description": "템플릿 설명 (작업자용)",
-      "descriptionPh": "예) 女装上衣 洗唛 (成人)",
+      "descriptionPh": "예) 여성 상의 30×40 (성인)",
       "descriptionHint": "상품관리 [라벨출력] 창의 템플릿 드롭다운에 이름 아래 두 번째 줄로 보입니다. 이름이 비슷한 템플릿을 구분할 수 있게 크기·대상 등을 적어 두세요.",
       "type": "종류",
       "width": "가로 (mm)",
       "height": "세로 (mm)",
       "dpi": "해상도 (프린터 사양)",
-      "usersTitle": "사용할 수 있는 사업자",
-      "usersHint": "아무도 안 고르면 공용(모든 사업자)입니다. 여러 명을 고르면 그 사업자들이 같은 양식을 같이 씁니다.",
-      "sharedAll": "공용 (모든 사업자)",
+      "sharedAll": "공용 (모든 계정)",
       "shareTitle": "공개 범위",
       "shareHint": "기본은 로그인한 내 계정 전용입니다. 공용으로 두면 모든 계정의 인쇄에서 후보로 뜨고, 누구나 고칠 수 있습니다.",
       "audienceTitle": "대상 (성인 / 키즈)",
-      "audienceHint": "입고·라벨 화면에서 권장연령이 없는 상품은 성인, 있는 상품은 키즈 템플릿이 자동으로 선택됩니다. 둘 다 체크하면 두 경우 모두에 쓰입니다.",
+      "audienceHint": "상품관리 [라벨출력] · 사입관리 [라벨] · 라벨 출력 › 상품라벨에서 상품마다 대상을 정해 그 대상의 템플릿을 고릅니다. 키즈 = 쿠팡 고시정보 분류가 '어린이제품'인 상품(상품명이 여성 · 남성으로 시작하면 성인) 또는 권장연령을 입력한 상품, 그 밖은 성인입니다. 둘 다 체크하면 두 경우 모두에 쓰입니다.",
       "mediaTitle": "용지",
       "media": "용지 종류",
       "gap": "라벨 간격 GAP (mm)",
       "blackmarkHeight": "블랙마크 높이 (mm)",
-      "isDefault": "이 사업자·종류·대상의 기본 템플릿으로 사용",
+      "isDefault": "같은 공개 범위 · 종류 · 대상의 기본 템플릿으로 사용",
       "printerTitle": "프린터 설정",
       "printerHint": "RAW 인쇄는 Windows의 \"인쇄 기본 설정\" 창(농도·속도)을 거치지 않습니다. 여기 값이 매 라벨과 함께 프린터로 전송됩니다. 비우면 프린터 기본값.",
       "density": "인쇄 농도 (0~15)",
@@ -114,7 +131,12 @@
       "defaultPh": "기본값",
       "densityHint": "글씨가 흐리면 농도를 올리고(보통 8~12), 번지면 내리세요. 속도는 낮을수록 선명합니다.",
       "cutter": "자동 절단 (절단기 달린 프린터)",
-      "printerLang": "프린터 명령 언어 (기종에 맞춰 선택)"
+      "printerLang": "프린터 명령 언어 (기종에 맞춰 선택)",
+      "typeLocked": "상품 라벨(라벨 스티커 · 케어 라벨)과 박스 라벨은 쓰는 값이 달라 서로 바꿀 수 없습니다. 박스 라벨은 [+ 박스 라벨] 로 새로 만드세요.",
+      "audienceLast": "대상은 하나 이상 있어야 해서 마지막 하나는 끌 수 없습니다. 다른 대상을 먼저 체크하세요.",
+      "defaultTitle": "기본 템플릿",
+      "isDefaultBox": "같은 공개 범위 · 종류의 기본 템플릿으로 사용",
+      "isDefaultHint": "성인·키즈 겸용 기본과 한 대상 전용 기본이 같이 있으면, 그 대상의 상품에는 전용 기본이 먼저 쓰입니다. 대상이 이 템플릿 안에 모두 들어가는 다른 기본은 저장할 때 꺼집니다."
     },
     "printerLang": {
       "TSPL2": "TSPL — TSC · Deli · HPRT · Xprinter",
@@ -144,15 +166,15 @@
       "kids": "키즈"
     },
     "audienceHint": {
-      "adult": "권장연령 없음",
-      "kids": "권장연령 있음"
+      "adult": "키즈가 아닌 상품",
+      "kids": "어린이제품 · 권장연령 입력"
     },
     "sample": {
       "title": "미리보기 데이터",
       "reset": "기본값",
-      "hint": "긴 상품명을 넣어 보고 영역 크기를 잡으세요. 테스트 출력도 이 값으로 나갑니다.",
+      "hint": "긴 상품명을 넣어 보고 영역 크기를 잡으세요. 테스트 출력도 이 값으로 나갑니다. 이 앱이 인쇄 때 채우는 값만 보입니다.",
       "accountTitle": "계정 정보 (미리보기용)",
-      "accountHint": "이 템플릿에 특정 사업자가 지정돼 있으면 그 사업자의 실제 값으로 자동 채워집니다. 공용 템플릿이거나 다른 값으로 테스트하고 싶으면 여기서 직접 고치세요. 실제 인쇄는 항상 그 자리에서 선택된 사업자의 진짜 값을 씁니다."
+      "accountHint": "내 계정 전용 템플릿이면 로그인한 계정의 실제 값으로 채워집니다. 공용 템플릿이거나 다른 값으로 보고 싶으면 여기서 고치세요. 실제 인쇄에는 항상 로그인한 계정의 값이 들어갑니다."
     },
     "fields": {
       "barcode": "바코드",
@@ -204,30 +226,39 @@
       "none": "(지정 안 함)",
       "missingOnPc": "{{name}} (이 PC 에 없음)",
       "savedFlash": "저장됨(이 PC)",
-      "setup1": "새 인쇄 PC 설정: QZ Tray 설치 →",
-      "setupLink": "override.crt 내려받기",
-      "setup2": "→ qz-tray.exe 와 같은 폴더에 넣고 QZ Tray 재시작 → 이 탭에서 템플릿마다 프린터 지정.",
       "notRunning": "이 PC에서 QZ Tray가 실행 중이 아닙니다. QZ Tray를 실행한 뒤 다시 시도해주세요.",
       "blockedHint": "QZ Tray가 떠 있는데도 이 상태라면, 이전에 이 사이트를 차단했을 수 있습니다. 트레이 아이콘 → Advanced → Site Manager에서 localhost 항목을 지운 뒤 [프린터 다시 찾기]를 누르세요.",
       "waitingHint": "QZ Tray에 프린터 목록을 요청하는 중입니다. 오래 걸리면 QZ Tray의 허용/차단 창이 다른 창 뒤에 떠 있는지 확인하고 [허용]을 누르세요.",
-      "help": "[라벨 설정] > 프린터 탭에서 이 템플릿을 이 PC 의 어떤 프린터로 뽑을지 먼저 지정해주세요."
+      "help": "[라벨 설정] > 프린터 탭에서 이 템플릿을 이 PC 의 어떤 프린터로 뽑을지 먼저 지정해주세요.",
+      "savedWaiting": "{{name}} (QZ Tray 찾는 중)",
+      "savedOffline": "{{name}} (QZ Tray 연결 안 됨)",
+      "setupTitle": "새 PC 설정 방법",
+      "setup": {
+        "step1": "이 PC 에 QZ Tray 를 설치합니다.",
+        "step2": "[인증서 내려받기] 로 인증서를 받습니다. 파일 이름이 정확히 override.crt 여야 합니다 — 같은 이름의 파일이 이미 있으면 브라우저가 \"override (1).crt\" 로 저장하니 override.crt 로 고치세요.",
+        "step3": "그 파일을 C:\\Program Files\\QZ Tray (qz-tray.exe 가 있는 폴더)에 넣습니다.",
+        "step4": "작업 표시줄의 QZ Tray 아이콘을 우클릭 › Exit 로 완전히 끈 뒤 다시 실행합니다. 인증서는 QZ Tray 가 시작할 때만 읽습니다.",
+        "step5": "[프린터 다시 찾기] 를 누르고, 위 표에서 템플릿마다 이 PC 의 프린터를 고릅니다.",
+        "clock": "그래도 허용 창이 뜨면 이 PC 의 시계를 확인하세요. 서명 시각이 15분 넘게 어긋나면 QZ Tray 가 거절합니다.",
+        "download": "⬇ 인증서 내려받기 (override.crt)"
+      }
     },
     "toolbar": {
       "add": {
         "text": "텍스트",
         "barcode": "바코드",
         "qr": "QR",
-        "box": "박스",
+        "box": "사각형",
         "line": "선",
         "image": "이미지·기호"
       },
       "align": {
-        "left": "라벨 왼쪽에 붙이기",
+        "left": "왼쪽 맞춤",
         "hcenter": "가로 가운데",
-        "right": "라벨 오른쪽에 붙이기",
-        "top": "라벨 위에 붙이기",
+        "right": "오른쪽 맞춤",
+        "top": "위 맞춤",
         "vcenter": "세로 가운데",
-        "bottom": "라벨 아래에 붙이기"
+        "bottom": "아래 맞춤"
       },
       "undo": "되돌리기 (Ctrl+Z)",
       "redo": "다시하기 (Ctrl+Y)",
@@ -235,7 +266,9 @@
       "snap": "스냅",
       "snapFree": "자유",
       "zoom": "확대",
-      "fit": "화면 맞춤"
+      "fit": "화면 맞춤",
+      "alignMultiTitle": "선택한 요소 전체를 감싸는 영역 기준",
+      "alignSingleTitle": "라벨 기준"
     },
     "elements": {
       "title": "요소",
@@ -256,7 +289,7 @@
       "text": "텍스트",
       "barcode": "바코드",
       "qr": "QR",
-      "box": "박스",
+      "box": "사각형",
       "line": "선",
       "image": "이미지"
     },
@@ -269,7 +302,7 @@
       "textMode": "직접 입력",
       "bindField": "바인딩 필드",
       "groupProduct": "상품 데이터",
-      "groupAccount": "계정 정보 (선택된 사업자)",
+      "groupAccount": "계정 정보 (로그인한 계정)",
       "groupAccountShort": "계정 정보",
       "text": "문구 — {필드} 를 넣으면 실제 값으로 바뀝니다",
       "textPh": "예) 수량 {qty}개 / MADE IN CHINA",
@@ -343,7 +376,7 @@
       "keepRatio": "비율 유지",
       "threshold": "흑백 임계값 (0~255)",
       "thresholdHint": "감열 인쇄는 흑백 1비트입니다. 회색이 섞인 이미지는 임계값으로 검정 범위를 조절하세요.",
-      "boxTitle": "박스",
+      "boxTitle": "사각형",
       "lineTitle": "선",
       "thickness": "선 두께 (mm)",
       "filled": "안쪽 채우기"
@@ -408,11 +441,16 @@
       "outOfLabel": "요소가 라벨 밖으로 넘어갑니다. 이 부분은 인쇄되지 않습니다.",
       "barcodeFailed": "바코드를 생성할 수 없습니다.",
       "qrFailed": "QR 을 생성할 수 없습니다.",
-      "raw": "{{msg}}"
+      "raw": "{{msg}}",
+      "unboundField": "이 템플릿 종류에서는 {{fields}} 값이 채워지지 않아 인쇄하면 빈칸입니다. 다른 필드로 바꾸세요."
     },
     "canvas": {
       "clippedTitle": "이 샘플로는 글이 잘립니다",
       "previewAria": "라벨 미리보기 {{w}}×{{h}}mm"
+    },
+    "printerLangShort": {
+      "TSPL2": "TSPL",
+      "ZPL": "ZPL"
     }
   },
   "print": {
@@ -427,7 +465,7 @@
     "templateNone": "템플릿 없음 — [라벨 설정]에서 먼저 만들어주세요",
     "templateMissing": "{{audience}} 템플릿 없음 — [라벨 설정]에서 대상을 {{audience}}로 둔 템플릿을 만들거나 다른 템플릿을 고르세요",
     "templateNoDescription": "(설명 없음)",
-    "templateHint": "권장연령이 있는 상품은 키즈, 없는 상품은 성인 템플릿이 자동 선택됩니다. 드롭다운에서 바꿀 수 있습니다.",
+    "templateHint": "상품마다 대상을 정해 그 대상의 템플릿을 자동으로 고릅니다 — 쿠팡 고시정보 분류가 '어린이제품'(상품명이 여성 · 남성으로 시작하면 제외)이거나 권장연령을 입력한 상품은 키즈, 그 밖은 성인. 드롭다운에서 바꿀 수 있습니다.",
     "emptyMessage": "출력할 항목이 없습니다.",
     "itemsCount": "{{count}}개 항목",
     "printing": "출력 중...",

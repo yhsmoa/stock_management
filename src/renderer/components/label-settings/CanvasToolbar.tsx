@@ -9,6 +9,7 @@ import type { LabelElement } from '../../utils/label/labelTypes';
 // 저장/삭제/테스트출력 같은 "템플릿 전체" 동작은 페이지 상단 헤더에 있다.
 // 여기는 캔버스에서 손이 자주 가는 것만 둔다.
 // 문구는 utils/label/ko.json 의 labelSettings.toolbar.*
+// 정렬: 하나만 고르면 라벨 기준, 여러 개면 선택 전체를 감싸는 영역 기준 (페이지 handleAlign)
 // ============================================================
 
 export type AlignAction = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
@@ -39,7 +40,10 @@ interface Props {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  hasSelection: boolean;
+  /** 정렬할 수 있는지 — 잠기지 않은 요소가 선택돼 있을 때 */
+  canAlign: boolean;
+  /** 여러 개 선택 — 정렬 기준이 선택 영역이라는 것을 title 로 알린다 */
+  alignMulti: boolean;
   onAlign: (a: AlignAction) => void;
 }
 
@@ -56,7 +60,8 @@ const CanvasToolbar: React.FC<Props> = ({
   canRedo,
   onUndo,
   onRedo,
-  hasSelection,
+  canAlign,
+  alignMulti,
   onAlign,
 }) => {
   const { t } = useTranslation();
@@ -80,8 +85,10 @@ const CanvasToolbar: React.FC<Props> = ({
           <button
             key={b.action}
             className="ls-btn-icon"
-            title={t(`labelSettings.toolbar.align.${b.action}`)}
-            disabled={!hasSelection}
+            title={`${t(`labelSettings.toolbar.align.${b.action}`)} — ${t(
+              alignMulti ? 'labelSettings.toolbar.alignMultiTitle' : 'labelSettings.toolbar.alignSingleTitle'
+            )}`}
+            disabled={!canAlign}
             onClick={() => onAlign(b.action)}
           >
             {b.label}

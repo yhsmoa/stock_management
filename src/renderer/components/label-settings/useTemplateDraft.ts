@@ -33,6 +33,14 @@ interface HistoryState {
 
 const EMPTY: HistoryState = { past: [], present: null, future: [] };
 
+/**
+ * 비교 기준 맞추기 — 설명은 "없음" 을 null 하나로 (빈 글자 · undefined → null).
+ * 설명 칸을 썼다 지우면 null 로 돌아오므로(TemplateInfoPanel) 바뀐 게 없으면 dirty 가 풀린다.
+ */
+function normalizeDraft(tpl: LabelTemplate): LabelTemplate {
+  return tpl.description ? tpl : { ...tpl, description: null };
+}
+
 export interface TemplateDraftApi {
   draft: LabelTemplate | null;
   dirty: boolean;
@@ -40,8 +48,14 @@ export interface TemplateDraftApi {
   canRedo: boolean;
   /** 새 draft 로 교체하고 저장 기준점도 리셋 (템플릿 선택/새로 만들기) */
   load: (tpl: LabelTemplate | null) => void;
-  /** 저장 성공 후 — 서버가 돌려준 값으로 기준점만 갱신 */
-  markSaved: (saved: LabelTemplate) => void;
+  /**
+   * 저장 성공 후 — 서버가 돌려준 값으로 기준점 갱신.
+   * sent 는 저장을 보낸 순간의 draft + 그때의 loadGeneration() — 그사이 편집했으면 지금 내용을 지키고,
+   * 그사이 다른 템플릿을 열었으면(세대가 다름) 아무것도 바꾸지 않는다.
+   */
+  markSaved: (saved: LabelTemplate, sent?: { draft: LabelTemplate; generation: number }) => void;
+  /** load 할 때마다 1씩 오르는 번호 — 저장 응답이 같은 편집 세션의 것인지 가린다 */
+  loadGeneration: () => number;
   patchTemplate: (patch: Partial<LabelTemplate>, key?: string) => void;
   patchElement: (
     id: string,
@@ -83,6 +97,8 @@ export function useTemplateDraft(): TemplateDraftApi {
   /** 드래그 등 연속 변경이 진행 중인 대상 */
   const transientRef = useRef<string | null>(null);
   const coalesceRef = useRef<{ key: string; at: number } | null>(null);
+  /** load 세대 — markSaved 가 다른 템플릿의 편집 상태를 건드리지 않게 */
+  const generationRef = useRef(0);
 
   // ── 히스토리 반영 ──
   const apply = useCallback(
@@ -119,17 +135,33 @@ export function useTemplateDraft(): TemplateDraftApi {
   // draft 교체 / 저장 기준점
   // ============================================================
   const load = useCallback((tpl: LabelTemplate | null) => {
+    const next = tpl ? normalizeDraft(tpl) : null;
+    generationRef.current += 1;
     transientRef.current = null;
     coalesceRef.current = null;
-    baselineRef.current = tpl ? JSON.stringify(tpl) : '';
-    presentRef.current = tpl;
-    setState({ past: [], present: tpl, future: [] });
+    baselineRef.current = next ? JSON.stringify(next) : '';
+    presentRef.current = next;
+    setState({ past: [], present: next, future: [] });
   }, []);
 
-  const markSaved = useCallback((saved: LabelTemplate) => {
-    baselineRef.current = JSON.stringify(saved);
-    presentRef.current = saved;
-    setState((s) => ({ ...s, present: saved }));
+  /**
+   * 저장 성공 — 기준점 · present 를 저장된 행으로.
+   * 되돌리기 기록의 스냅샷에도 저장된 id 를 넣는다: 새 템플릿을 저장한 뒤 되돌리고 다시 저장하면
+   * id 가 빈 스냅샷이라 insert 가 한 번 더 일어났다 (2026-12-29). 기록은 같은 템플릿의 것뿐이다 (load 가 비운다).
+   */
+  //   sent = 저장을 보낸 순간의 draft. 응답을 기다리는 동안 더 편집했으면(지금 내용 ≠ sent)
+  //   지금 내용을 그대로 두고 id 만 넣는다 → 기준점은 저장된 행이라 '저장 안 됨' 이 남는다 (2026-12-29).
+  const markSaved = useCallback((saved: LabelTemplate, sent?: { draft: LabelTemplate; generation: number }) => {
+    if (sent && sent.generation !== generationRef.current) return; // 그사이 다른 템플릿을 열었다
+    const next = normalizeDraft(saved);
+    const withId = (snap: LabelTemplate) => (snap.id === next.id ? snap : { ...snap, id: next.id });
+    const cur = presentRef.current;
+    const editedSince =
+      !!sent && !!cur && JSON.stringify(cur) !== JSON.stringify(normalizeDraft(sent.draft));
+    const present = editedSince && cur ? withId(cur) : next;
+    baselineRef.current = JSON.stringify(next);
+    presentRef.current = present;
+    setState((s) => ({ past: s.past.map(withId), present, future: s.future.map(withId) }));
   }, []);
 
   // ============================================================
@@ -297,6 +329,8 @@ export function useTemplateDraft(): TemplateDraftApi {
     });
   }, []);
 
+  const loadGeneration = useCallback(() => generationRef.current, []);
+
   const dirty = useMemo(() => {
     if (!state.present) return false;
     return JSON.stringify(state.present) !== baselineRef.current;
@@ -309,6 +343,7 @@ export function useTemplateDraft(): TemplateDraftApi {
     canRedo: state.future.length > 0,
     load,
     markSaved,
+    loadGeneration,
     patchTemplate,
     patchElement,
     patchElements,

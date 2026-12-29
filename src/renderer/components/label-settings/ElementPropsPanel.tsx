@@ -3,6 +3,7 @@ import React, { useRef } from 'react';
 import { useTranslation } from '../../utils/label/i18n';
 import {
   dataFieldsOf,
+  defaultFieldOf,
   ACCOUNT_FIELDS,
   LABEL_FONTS,
   DEFAULT_FONT,
@@ -34,6 +35,8 @@ import type { ElementPatch } from './useTemplateDraft';
 //
 // 숫자 입력은 같은 항목을 연속으로 만지면 되돌리기 한 단계로 합쳐진다
 // (onPatch 의 key). 그래서 key 를 항목마다 구분해서 넘긴다.
+// 잠근 요소는 위치 · 크기 · 회전 칸을 잠근다 (캔버스 끌기 · 방향키 · 정렬과 같은 규칙, 2026-12-29).
+//   이미지 기호 · 업로드도 잠겨 있으면 크기를 맞추지 않는다. 잠금 해제 체크는 그대로 쓸 수 있다.
 // 모든 문구는 ko.json (labelSettings.props.*) — 필드·글꼴·기호 이름은 key 로 찾는다.
 // ============================================================
 
@@ -67,6 +70,8 @@ interface NumProps {
   /** 비우면 undefined 로 저장 (선택 항목) */
   optional?: boolean;
   span2?: boolean;
+  /** 잠긴 요소의 위치 · 크기 칸 */
+  disabled?: boolean;
 }
 
 const Num: React.FC<NumProps> = ({
@@ -79,6 +84,7 @@ const Num: React.FC<NumProps> = ({
   placeholder,
   optional,
   span2,
+  disabled,
 }) => (
   <label className={`ls-field ${span2 ? 'ls-col-2' : ''}`}>
     <span>{label}</span>
@@ -88,6 +94,7 @@ const Num: React.FC<NumProps> = ({
       min={min}
       max={max}
       placeholder={placeholder}
+      disabled={disabled}
       value={value ?? ''}
       onChange={(e) => {
         const raw = e.target.value;
@@ -123,6 +130,8 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
   const patch = (p: ElementPatch, key?: string) => onPatch(el.id, p, { key });
   // 이 템플릿의 종류 · 출처에 있는 데이터 필드만 고를 수 있게 (박스 라벨 = 위치, 그 밖 = stock 상품 필드)
   const PRODUCT_FIELDS = dataFieldsOf(template.label_type, template.source);
+  /** 잠금 — 위치 · 크기 · 회전 칸 비활성 */
+  const locked = !!el.locked;
 
   const box = measureElement(el, template, data);
   const bindable = isBindable(el);
@@ -197,7 +206,9 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
           <div className="ls-seg">
             <button
               className={mode === 'field' ? 'active' : ''}
-              onClick={() => patch({ field: 'item_name' })}
+              onClick={() =>
+                patch({ field: defaultFieldOf(template.label_type, template.source, 'item_name') })
+              }
             >
               {P('fieldMode')}
             </button>
@@ -290,18 +301,21 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
           label="X (mm)"
           value={el.x_mm}
           min={0}
+          disabled={locked}
           onChange={(v) => patch({ x_mm: v ?? 0 }, `el:${el.id}:x`)}
         />
         <Num
           label="Y (mm)"
           value={el.y_mm}
           min={0}
+          disabled={locked}
           onChange={(v) => patch({ y_mm: v ?? 0 }, `el:${el.id}:y`)}
         />
         <label className="ls-field">
           <span>{P('rotate')}</span>
           <select
             value={el.rotate ?? 0}
+            disabled={locked}
             onChange={(e) => patch({ rotate: Number(e.target.value) as Rotation })}
           >
             {ROTATIONS.map((r) => (
@@ -412,6 +426,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               optional
               placeholder={P('widthPh')}
               min={1}
+              disabled={locked}
               onChange={(v) => patch({ max_w_mm: v }, `el:${el.id}:maxw`)}
             />
             <Num
@@ -420,6 +435,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               optional
               placeholder={P('heightPh')}
               min={0.5}
+              disabled={locked}
               onChange={(v) => patch({ h_mm: v }, `el:${el.id}:h`)}
             />
 
@@ -525,12 +541,14 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               optional
               placeholder={P('widthPh')}
               min={1}
+              disabled={locked}
               onChange={(v) => patch({ max_w_mm: v }, `el:${el.id}:maxw`)}
             />
             <Num
               label={P('barHeight')}
               value={el.h_mm}
               min={2}
+              disabled={locked}
               onChange={(v) => patch({ h_mm: v ?? 10 }, `el:${el.id}:bh`)}
             />
             <Num
@@ -600,6 +618,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               optional
               placeholder={P('widthPh')}
               min={1}
+              disabled={locked}
               onChange={(v) => patch({ max_w_mm: v }, `el:${el.id}:maxw`)}
             />
             <div className="ls-hint ls-col-2">{P('qrHint')}</div>
@@ -619,7 +638,9 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
                 onChange={(e) => {
                   const key = e.target.value || undefined;
                   // 기호는 정사각형 — 선택 시 세로를 가로에 맞춘다
-                  patch(key ? { symbol: key, src: undefined, h_mm: el.w_mm } : { symbol: undefined });
+                  // 잠겨 있으면 기호만 바꾸고 크기는 그대로 둔다
+                  const size = locked ? {} : { h_mm: el.w_mm };
+                  patch(key ? { symbol: key, src: undefined, ...size } : { symbol: undefined });
                 }}
               >
                 <option value="">{P('useUpload')}</option>
@@ -646,6 +667,10 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
                     // 원본 비율로 세로를 맞춘다
                     const img = new Image();
                     img.onload = () => {
+                      if (locked) {
+                        patch({ src, symbol: undefined });
+                        return;
+                      }
                       const ratio = img.naturalWidth > 0 ? img.naturalHeight / img.naturalWidth : 1;
                       patch({
                         src,
@@ -666,6 +691,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               label={P('imgW')}
               value={el.w_mm}
               min={1}
+              disabled={locked}
               onChange={(v) => {
                 const w = v ?? 5;
                 const keep = el.keep_ratio !== false && el.w_mm > 0;
@@ -679,6 +705,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               label={P('imgH')}
               value={el.h_mm}
               min={1}
+              disabled={locked}
               onChange={(v) => {
                 const h = v ?? 5;
                 const keep = el.keep_ratio !== false && el.h_mm > 0;
@@ -715,6 +742,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               label={P('imgW')}
               value={el.w_mm}
               min={0.1}
+              disabled={locked}
               onChange={(v) => patch({ w_mm: v ?? 1 }, `el:${el.id}:w`)}
             />
             <Num
@@ -722,6 +750,7 @@ const ElementPropsPanel: React.FC<Props> = ({ el, template, data, warning, onPat
               value={el.h_mm}
               step={0.1}
               min={0.1}
+              disabled={locked}
               onChange={(v) => patch({ h_mm: v ?? 1 }, `el:${el.id}:h`)}
             />
             {el.type === 'box' && (

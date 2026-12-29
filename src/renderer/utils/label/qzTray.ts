@@ -31,6 +31,7 @@
 // ============================================================
 
 import { bytesToBase64 } from './tspl';
+import { downloadBlob } from '../downloadFile';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare global {
@@ -372,6 +373,43 @@ export async function printRaw(printerName: string, bytes: Uint8Array): Promise<
 
   const cfg = qz.configs.create(printerName);
   await qz.print(cfg, [{ type: 'raw', format: 'base64', data: bytesToBase64(bytes) }]);
+}
+
+// ============================================================
+// 인증서(override.crt) 내려받기 — 새 인쇄 PC 설정용 (라벨 설정 머리 · 프린터 탭)
+//   /api/qz/cert 는 로그인 게이트웨이 뒤에 있어서 세션이 끊기면 401 JSON 이 온다.
+//   <a download> 로 바로 받으면 그 오류 본문이 override.crt 로 저장되므로,
+//   받아서 PEM 인증서인지 확인한 뒤에만 저장한다. 실패 사유는 reason 으로 돌려준다 (화면이 문구로).
+// ============================================================
+
+/** QZ Tray 가 읽는 파일 이름 — 정확히 이 이름이어야 한다 */
+export const QZ_CERT_FILE_NAME = 'override.crt';
+const PEM_CERT_HEADER = '-----BEGIN CERTIFICATE-----';
+
+export type QzCertFailure = 'session' | 'missing' | 'invalid' | 'network';
+
+export class QzCertDownloadError extends Error {
+  readonly reason: QzCertFailure;
+  constructor(reason: QzCertFailure, detail: string) {
+    super(detail);
+    this.name = 'QzCertDownloadError';
+    this.reason = reason;
+  }
+}
+
+export async function downloadQzCertificate(): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch('/api/qz/cert', { cache: 'no-store', credentials: 'same-origin' });
+  } catch (err) {
+    throw new QzCertDownloadError('network', msgOf(err));
+  }
+  if (res.status === 401) throw new QzCertDownloadError('session', 'HTTP 401');
+  if (res.status === 404) throw new QzCertDownloadError('missing', 'HTTP 404');
+  if (!res.ok) throw new QzCertDownloadError('invalid', `HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text.includes(PEM_CERT_HEADER)) throw new QzCertDownloadError('invalid', '인증서 형식 아님');
+  downloadBlob(QZ_CERT_FILE_NAME, new Blob([text], { type: 'application/x-x509-ca-cert' }));
 }
 
 /** 연결 해제 (페이지 이탈 시 등 — 필수는 아님). 응답이 없으면 기다리지 않는다 */

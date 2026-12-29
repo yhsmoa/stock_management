@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { theme } from '../../styles/theme'
 import { useTranslation } from '../../utils/label/i18n'
 import { labelJobExt } from '../../utils/label/labelJob'
+import { downloadBlob } from '../../utils/downloadFile'
 import { LABEL_AUDIENCES, type LabelTemplate, type LabelType } from '../../utils/label/labelTypes'
 import {
   buildPrintJobs,
@@ -35,11 +36,7 @@ const FLASH_MS = 3000
 
 /** 인쇄 명령 바이트를 파일로 (진단용) */
 function downloadBytes(fileName: string, bytes: Uint8Array): void {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: 'application/octet-stream' }))
-  a.download = fileName
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+  downloadBlob(fileName, new Blob([bytes.slice().buffer], { type: 'application/octet-stream' }))
 }
 
 interface Props {

@@ -3,7 +3,6 @@ import React, { useState } from 'react';
 import { useTranslation } from '../../utils/label/i18n';
 import type { LabelData, LabelTemplate, LabelType } from '../../utils/label/labelTypes';
 import type { PrinterInfo } from '../../utils/label/qzTray';
-import type { LabelUser } from './useLabelSettingsData';
 import TemplateListPanel from './TemplateListPanel';
 import TemplateInfoPanel from './TemplateInfoPanel';
 import SampleDataPanel from './SampleDataPanel';
@@ -14,7 +13,8 @@ import LocalPrinterPanel from './LocalPrinterPanel';
 // 탭 하나짜리 카드로 묶는다 (왼쪽 컬럼 상단, 그 아래에 요소 목록이 온다).
 //
 // 템플릿을 고르거나 새로 만들면 "기본정보" 탭으로 자동 전환한다 —
-// 방금 고른/만든 템플릿을 바로 편집할 수 있게.
+// 방금 고른/만든 템플릿을 바로 편집할 수 있게. "버리고 이동할까요?" 에서 취소하는 등
+// 실제로 열리지 않았으면(onPick/onCreate 가 false) 탭도 그대로 둔다.
 // ============================================================
 
 type TabKey = 'list' | 'info' | 'sample' | 'printer';
@@ -24,15 +24,20 @@ const TABS: TabKey[] = ['list', 'info', 'sample', 'printer'];
 interface Props {
   // 템플릿 탭
   templates: LabelTemplate[];
-  users: LabelUser[];
+  /** 로그인 계정 id (si_users.id) — 내 템플릿 판정 · 공개 범위 */
+  myId: string;
   loading: boolean;
+  loadError: boolean;
+  onRetryLoad: () => void;
   filterType: LabelType | '';
   filterUserId: string;
   activeId: string | null;
   onFilterType: (v: LabelType | '') => void;
   onFilterUser: (v: string) => void;
-  onPick: (tpl: LabelTemplate) => void;
-  onCreate: (type: LabelType) => void;
+  /** 실제로 열었으면 true */
+  onPick: (tpl: LabelTemplate) => boolean;
+  /** 실제로 만들었으면 true */
+  onCreate: (type: LabelType) => boolean;
 
   // 기본정보 탭
   draft: LabelTemplate | null;
@@ -41,17 +46,23 @@ interface Props {
   // 미리보기 데이터 탭
   sampleData: LabelData;
   onSampleDataChange: (next: LabelData) => void;
+  /** [기본값] — 샘플 값 + 계정 정보 다시 채우기 (페이지가 정한다) */
+  onSampleDataReset: () => void;
 
   // 프린터 탭
   qzOk: boolean | null;
   qzPrinters: PrinterInfo[];
   onRefreshQz: () => void;
+  /** 인증서(override.crt) 내려받기 — 머리 버튼과 같은 동작 */
+  onDownloadCert: () => void;
 }
 
 const TemplateBoard: React.FC<Props> = ({
   templates,
-  users,
+  myId,
   loading,
+  loadError,
+  onRetryLoad,
   filterType,
   filterUserId,
   activeId,
@@ -63,21 +74,21 @@ const TemplateBoard: React.FC<Props> = ({
   onPatchTemplate,
   sampleData,
   onSampleDataChange,
+  onSampleDataReset,
   qzOk,
   qzPrinters,
   onRefreshQz,
+  onDownloadCert,
 }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<TabKey>('list');
 
   const handlePick = (tpl: LabelTemplate) => {
-    onPick(tpl);
-    setTab('info');
+    if (onPick(tpl)) setTab('info');
   };
 
   const handleCreate = (type: LabelType) => {
-    onCreate(type);
-    setTab('info');
+    if (onCreate(type)) setTab('info');
   };
 
   return (
@@ -98,8 +109,10 @@ const TemplateBoard: React.FC<Props> = ({
         {tab === 'list' && (
           <TemplateListPanel
             templates={templates}
-            users={users}
+            myId={myId}
             loading={loading}
+            loadError={loadError}
+            onRetry={onRetryLoad}
             filterType={filterType}
             filterUserId={filterUserId}
             activeId={activeId}
@@ -112,14 +125,20 @@ const TemplateBoard: React.FC<Props> = ({
 
         {tab === 'info' &&
           (draft ? (
-            <TemplateInfoPanel draft={draft} users={users} onPatch={onPatchTemplate} />
+            <TemplateInfoPanel draft={draft} myId={myId} onPatch={onPatchTemplate} />
           ) : (
             <div className="ls-empty">{t('labelSettings.board.needPick')}</div>
           ))}
 
         {tab === 'sample' &&
           (draft ? (
-            <SampleDataPanel labelType={draft.label_type} data={sampleData} onChange={onSampleDataChange} />
+            <SampleDataPanel
+              labelType={draft.label_type}
+              source={draft.source}
+              data={sampleData}
+              onChange={onSampleDataChange}
+              onReset={onSampleDataReset}
+            />
           ) : (
             <div className="ls-empty">{t('labelSettings.board.needPickSample')}</div>
           ))}
@@ -130,6 +149,7 @@ const TemplateBoard: React.FC<Props> = ({
             qzOk={qzOk}
             qzPrinters={qzPrinters}
             onRefreshQz={onRefreshQz}
+            onDownloadCert={onDownloadCert}
           />
         )}
       </div>

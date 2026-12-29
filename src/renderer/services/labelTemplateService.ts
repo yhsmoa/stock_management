@@ -9,8 +9,10 @@
      · 조회: "내 계정이 배정된 템플릿 + 공용(user_ids NULL)"
      · 저장: user_ids 는 공용(null) 아니면 [내 id] 로만 — 다른 계정에 배정하는 경로는 없다
      · 수정·삭제: 공용이거나 내 계정이 배정된 템플릿만
-     · 기본 템플릿(is_default): 같은 그룹(공용끼리 / 겹치는 사용자) · 같은 종류 · 겹치는 대상에서 1개
-       (배열 겹침이라 DB 유니크 인덱스로 표현이 안 돼 여기서 강제한다)
+     · 기본 템플릿(is_default): 저장한 뒤 같은 그룹(공용끼리 / 겹치는 사용자) · 같은 종류에서
+       대상이 새 기본의 대상에 완전히 포함되는 기존 기본을 끈다 (2026-12-29 — 부분만 겹치면 둔다,
+       같은 대상에 기본이 여럿이면 인쇄가 대상이 좁은 것을 고른다: labelPrintService.pickTemplate)
+       (배열 비교라 DB 유니크 인덱스로 표현이 안 돼 여기서 강제한다)
    ※ 이 앱의 다른 표처럼 anon 키 + RLS 없음 → 규칙은 화면 실수 방지 수준이다.
    ================================================================ */
 
@@ -67,6 +69,19 @@ export interface LabelTemplateInput {
   speed: number | null
   layout: unknown
   is_default: boolean
+}
+
+/**
+ * 템플릿은 저장됐지만 같은 그룹의 기존 기본 템플릿을 끄지 못했을 때 — saved 로 저장된 행을 돌려준다
+ * (화면은 이 행으로 편집 상태를 맞춘 뒤 안내한다. 기본 템플릿이 둘 남아 있을 수 있다)
+ */
+export class LabelDefaultClearError extends Error {
+  readonly saved: LabelTemplate
+  constructor(saved: LabelTemplate) {
+    super('템플릿은 저장됐지만 기존 기본 템플릿을 해제하지 못했습니다. 다시 저장하면 해제를 다시 시도합니다.')
+    this.name = 'LabelDefaultClearError'
+    this.saved = saved
+  }
 }
 
 /** 인쇄 기록 1행 */
@@ -159,12 +174,17 @@ export async function fetchLabelUser(userId: string): Promise<LabelUser | null> 
 // 저장 · 삭제
 // ══════════════════════════════════════════════════════════════════
 
-/** 기본 템플릿 지정 시 같은 그룹(공용 또는 겹치는 사용자 · 같은 종류 · 겹치는 대상)의 기존 기본값 해제 */
+/**
+ * 기본 템플릿을 저장한 뒤 같은 그룹의 기존 기본값 해제 —
+ * 같은 그룹(공용끼리 / 겹치는 사용자) · 같은 종류 중 대상이 새 템플릿의 대상에 **완전히 포함되는** 것만 (2026-12-29).
+ * 대상이 일부만 겹치는 기본(예: 키즈 전용을 저장할 때 성인·키즈 겸용)은 그대로 둔다 —
+ * 같은 대상에 기본이 둘이면 인쇄 쪽이 대상이 더 좁은 것을 고른다 (labelPrintService.pickTemplate).
+ */
 async function clearDefault(
   userIds: string[] | null,
   labelType: LabelType,
   audiences: LabelAudience[],
-  exceptId?: string
+  exceptId: string
 ): Promise<void> {
   let q = supabase
     .from(TEMPLATE_TABLE)
@@ -172,11 +192,11 @@ async function clearDefault(
     .eq('label_type', labelType)
     .eq('source', APP_LABEL_SOURCE)
     .eq('is_default', true)
-    .overlaps('audiences', audiences)
+    .containedBy('audiences', audiences)
+    .neq('id', exceptId)
   q = userIds && userIds.length > 0
     ? q.overlaps('user_ids', userIds)
     : q.or('user_ids.is.null,user_ids.eq.{}')
-  if (exceptId) q = q.neq('id', exceptId)
   const { error } = await q
   if (error) {
     console.error('[clearDefault]', error)
@@ -209,6 +229,7 @@ export async function saveLabelTemplate(input: LabelTemplateInput, myId: string)
   const { id, ...rest } = input
   const fields = {
     ...rest,
+    name: rest.name.trim(),
     source: APP_LABEL_SOURCE,
     user_ids: ownedUserIds(rest.user_ids, myId),
     audiences: normalizeAudiences(rest.audiences),
@@ -217,27 +238,42 @@ export async function saveLabelTemplate(input: LabelTemplateInput, myId: string)
   }
 
   if (id) await assertEditable(id, myId)
-  // 기본 템플릿이면 같은 그룹의 기존 기본값부터 해제 (해제 → 저장 순서, 원자적이지 않음)
-  if (fields.is_default) await clearDefault(fields.user_ids, fields.label_type, fields.audiences, id)
 
   const query = id
     ? supabase
         .from(TEMPLATE_TABLE)
         .update({ ...fields, updated_at: new Date().toISOString() })
         .eq('id', id)
+        .eq('source', APP_LABEL_SOURCE)   // 권한 확인과 별개로 쿼리 자체도 이 앱 출처만 (rocket 행 보호)
     : supabase.from(TEMPLATE_TABLE).insert(fields)
   const { data, error } = await query.select().single()
   if (error) {
     console.error('[saveLabelTemplate]', error)
     throw error
   }
-  return data as LabelTemplate
+  const saved = data as LabelTemplate
+
+  // 기본 템플릿이면 저장이 끝난 뒤 다른 기본값을 끈다 (저장 → 해제 순서 — 저장이 실패하면 기존 기본이 그대로 남는다).
+  // 해제만 실패하면 저장된 행을 실어 LabelDefaultClearError 로 알린다 (원자적이지 않음)
+  if (saved.is_default) {
+    try {
+      await clearDefault(saved.user_ids, saved.label_type, normalizeAudiences(saved.audiences), saved.id)
+    } catch {
+      // 원인은 clearDefault 가 이미 콘솔에 남겼다
+      throw new LabelDefaultClearError(saved)
+    }
+  }
+  return saved
 }
 
 export async function deleteLabelTemplate(id: string, myId: string): Promise<void> {
   if (!myId) throw new Error('로그인 정보가 없습니다. 다시 로그인해주세요.')
   await assertEditable(id, myId)
-  const { error } = await supabase.from(TEMPLATE_TABLE).delete().eq('id', id)
+  const { error } = await supabase
+    .from(TEMPLATE_TABLE)
+    .delete()
+    .eq('id', id)
+    .eq('source', APP_LABEL_SOURCE)   // 권한 확인과 별개로 쿼리 자체도 이 앱 출처만
   if (error) {
     console.error('[deleteLabelTemplate]', error)
     throw error

@@ -41,8 +41,9 @@ export const APP_LABEL_SOURCE: LabelSource = 'stock';
 export type LabelAudience = 'adult' | 'kids';
 
 export const LABEL_AUDIENCES: { key: LabelAudience; label: string; hint: string }[] = [
-  { key: 'adult', label: '성인', hint: '권장연령 없음' },
-  { key: 'kids', label: '키즈', hint: '권장연령 있음' },
+  // 판정 규칙의 단일 기준은 services/labelInfoRules.ts (isKidsProduct) · labelPrintService.itemAudience
+  { key: 'adult', label: '성인', hint: '키즈가 아닌 상품' },
+  { key: 'kids', label: '키즈', hint: '어린이제품 · 권장연령 입력' },
 ];
 
 /** 상품 항목의 권장연령 값으로 대상 판정 — 값이 있으면 키즈 */
@@ -377,6 +378,61 @@ export function templateUsableBy(
 }
 
 // ============================================================
+// 템플릿 규격 값의 범위 — 기본정보 입력 칸과 저장 전 검사가 같이 쓴다
+//   농도 · 속도는 DB CHECK 와 같다 (label_templates: density 0~15, speed 0 초과 20 이하)
+// ============================================================
+export const TEMPLATE_SPEC_LIMITS = {
+  /** 가로 · 세로 최소 (mm) */
+  minSizeMm: 5,
+  /** 라벨 간격 · 블랙마크 높이 최소 (mm) */
+  minGapMm: 0,
+  densityMin: 0,
+  densityMax: 15,
+  /** 속도는 이 값보다 커야 한다 (같으면 안 됨) */
+  speedAbove: 0,
+  speedMax: 20,
+} as const;
+
+/** 규격 검사에 걸린 칸 — key 는 i18n 키, params 는 치환값 */
+export interface TemplateSpecError {
+  key: string;
+  params?: Record<string, string | number>;
+}
+
+/** 저장 전 규격 검사 — 틀린 칸마다 하나씩 (없으면 빈 배열) */
+export function templateSpecErrors(
+  tpl: Pick<LabelTemplate, 'width_mm' | 'height_mm' | 'gap_mm' | 'media' | 'density' | 'speed'>
+): TemplateSpecError[] {
+  const L = TEMPLATE_SPEC_LIMITS;
+  const errors: TemplateSpecError[] = [];
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+  if (!finite(tpl.width_mm) || tpl.width_mm < L.minSizeMm) {
+    errors.push({ key: 'labelSettings.spec.width', params: { min: L.minSizeMm } });
+  }
+  if (!finite(tpl.height_mm) || tpl.height_mm < L.minSizeMm) {
+    errors.push({ key: 'labelSettings.spec.height', params: { min: L.minSizeMm } });
+  }
+  // 연속 용지는 간격을 쓰지 않고 입력 칸도 없다
+  if ((tpl.media ?? 'gap') !== 'continuous' && (!finite(tpl.gap_mm) || tpl.gap_mm < L.minGapMm)) {
+    errors.push({
+      key: tpl.media === 'blackmark' ? 'labelSettings.spec.blackmark' : 'labelSettings.spec.gap',
+      params: { min: L.minGapMm },
+    });
+  }
+  if (
+    tpl.density != null &&
+    (!Number.isInteger(tpl.density) || tpl.density < L.densityMin || tpl.density > L.densityMax)
+  ) {
+    errors.push({ key: 'labelSettings.spec.density', params: { min: L.densityMin, max: L.densityMax } });
+  }
+  if (tpl.speed != null && (!finite(tpl.speed) || tpl.speed <= L.speedAbove || tpl.speed > L.speedMax)) {
+    errors.push({ key: 'labelSettings.spec.speed', params: { above: L.speedAbove, max: L.speedMax } });
+  }
+  return errors;
+}
+
+// ============================================================
 // 라벨에 바인딩되는 값
 //   saveLabelData 가 만드는 라벨 1장의 값과 동일하게 유지한다.
 // ============================================================
@@ -402,33 +458,47 @@ export interface LabelData {
  */
 type FieldDef = { key: string; label: string };
 
-/** 두 출처 공통 — 성인/키즈 판정(recommanded_age)과 수량은 여기 */
-export const COMMON_PRODUCT_FIELDS: FieldDef[] = [
+/**
+ * 두 출처 공통 — 성인/키즈 판정(recommanded_age)과 수량은 여기.
+ * qty 는 인쇄할 때 장수로 채운다 (labelPrintService.toLabelData).
+ * '브랜드'(brand) · product_no 는 이 앱이 채우지 않는 값이라 넣지 않는다 (2026-12-29 — 넣으면 빈칸으로 찍힌다).
+ */
+export const COMMON_PRODUCT_FIELDS = [
   { key: 'barcode', label: '바코드' },
   { key: 'item_name', label: '상품명' },
   { key: 'option_name', label: '옵션명' },
   { key: 'composition', label: '소재' },
   { key: 'recommanded_age', label: '권장연령' },
   { key: 'qty', label: '수량' },
-  { key: 'brand', label: '브랜드' },
-];
+] as const satisfies readonly FieldDef[];
+
+/** stock_management — si_coupang_items (출처 stock 의 추가 필드) */
+const STOCK_SOURCE_FIELDS = [
+  { key: 'product_name', label: '상품명 (등록명)' },
+  { key: 'item_code', label: '상품코드' },
+  { key: 'option_id', label: '옵션 ID' },
+  { key: 'item_id', label: '아이템 ID' },
+  { key: 'product_id', label: '상품 ID' },
+  { key: 'price', label: '판매가' },
+  { key: 'regular_price', label: '정가' },
+  { key: 'stock', label: '재고' },
+  { key: 'season', label: '시즌' },
+  { key: 'note', label: '비고' },
+  { key: 'package_type', label: '포장 유형' },
+] as const satisfies readonly FieldDef[];
+
+/**
+ * 이 앱(stock)의 상품 라벨에 찍히는 값의 키 — 편집기 필드 목록의 단일 기준.
+ * services/labelService.ts 의 toLabelPrintItems() 가 data 를 이 타입(qty 제외)으로 검사한다
+ * → 한쪽만 고치면 typecheck 가 실패한다.
+ */
+export type StockLabelDataKey =
+  | (typeof COMMON_PRODUCT_FIELDS)[number]['key']
+  | (typeof STOCK_SOURCE_FIELDS)[number]['key'];
 
 /** 출처별 추가 필드 */
 export const SOURCE_PRODUCT_FIELDS: Record<LabelSource, FieldDef[]> = {
-  // stock_management — si_coupang_items
-  stock: [
-    { key: 'product_name', label: '상품명 (등록명)' },
-    { key: 'item_code', label: '상품코드' },
-    { key: 'option_id', label: '옵션 ID' },
-    { key: 'item_id', label: '아이템 ID' },
-    { key: 'product_id', label: '상품 ID' },
-    { key: 'price', label: '판매가' },
-    { key: 'regular_price', label: '정가' },
-    { key: 'stock', label: '재고' },
-    { key: 'season', label: '시즌' },
-    { key: 'note', label: '비고' },
-    { key: 'package_type', label: '포장 유형' },
-  ],
+  stock: [...STOCK_SOURCE_FIELDS],
   // 아이엠몽 로켓 (immongRK_scan, web-production-7466) — coupang_items 컬럼 + rk_inventories 의 재고·위치
   rocket: [
     { key: 'product_name', label: '상품명 (등록명)' },
@@ -464,6 +534,32 @@ export function dataFieldsOf(labelType: LabelType, source: LabelSource): FieldDe
 /** 출처 하나가 쓸 수 있는 필드 (공통 + 출처별) */
 export function productFieldsFor(source: LabelSource): FieldDef[] {
   return [...COMMON_PRODUCT_FIELDS, ...(SOURCE_PRODUCT_FIELDS[source] ?? [])];
+}
+
+// ── 그 템플릿에서 채워지는 필드 — 편집기의 기본 필드 · 경고 ──
+
+/** 그 종류 · 출처의 템플릿에 인쇄할 때 실제로 값이 들어오는 필드 키 (데이터 + 계정 정보) */
+export function usableFieldKeys(labelType: LabelType, source: LabelSource): Set<string> {
+  return new Set([...dataFieldsOf(labelType, source), ...ACCOUNT_FIELDS].map((f) => f.key));
+}
+
+/**
+ * 새 요소 · "데이터 필드" 로 바꿀 때의 필드 — preferred 가 그 템플릿에서 채워지면 그대로,
+ * 아니면 그 종류의 첫 데이터 필드 (박스 라벨 = 위치)
+ */
+export function defaultFieldOf(labelType: LabelType, source: LabelSource, preferred: string): string {
+  if (usableFieldKeys(labelType, source).has(preferred)) return preferred;
+  return dataFieldsOf(labelType, source)[0]?.key ?? preferred;
+}
+
+/** 요소가 가리키는 필드 중 그 템플릿에서 채워지지 않는 것 — field, 또는 직접 입력 문구의 `{필드}` */
+export function unboundFieldKeys(el: LabelElement, labelType: LabelType, source: LabelSource): string[] {
+  if (!isBindable(el)) return [];
+  const keys = el.field
+    ? [el.field]
+    : Array.from((el.text ?? '').matchAll(FIELD_TOKEN_RE), (m) => m[1]);
+  const usable = usableFieldKeys(labelType, source);
+  return Array.from(new Set(keys.filter((k) => !usable.has(k))));
 }
 
 /** 모든 출처의 필드 합집합 — 요소 목록 표기·미리보기 데이터 편집처럼 출처를 모를 때 */
@@ -519,7 +615,11 @@ export function accountFieldsToLabelData(user: {
   };
 }
 
-/** 미리보기/테스트출력용 샘플 값 (상품 데이터 + 계정 정보) */
+/**
+ * 미리보기/테스트출력용 샘플 값 (상품 데이터 + 계정 정보).
+ * 이 앱이 인쇄 때 채우는 키만 둔다 (stock 상품 필드 · 박스 라벨 위치 · 계정 정보) —
+ * 채우지 않는 값(brand 등)이 있으면 미리보기에만 보이고 실제 라벨은 빈칸이 된다 (2026-12-29 정리).
+ */
 export const SAMPLE_LABEL_DATA: LabelData = {
   barcode: '8809123456789',
   item_name: '여성 블라우스 SM-BBTHDY5F207',
@@ -527,7 +627,6 @@ export const SAMPLE_LABEL_DATA: LabelData = {
   composition: '폴리에스터 100%',
   recommanded_age: '5-7세 (권장)',
   qty: 3,
-  brand: 'IMMONG',
   product_name: '여성 블라우스 SM-BBTHDY5F207, 아이보리',
   item_code: 'IM-260618-0049',
   option_id: '91234567890',
@@ -539,20 +638,7 @@ export const SAMPLE_LABEL_DATA: LabelData = {
   season: '2026 SS',
   note: '',
   package_type: '폴리백',
-  sku_id: '26606454',
   location: 'A-01-03',
-  request_number: 'REQ-2026-0001',
-  order_status: '정상',
-  brand_manager: '홍길동',
-  instock_manager: '김담당',
-  size_width: 350,
-  size_length: 250,
-  size_height: 80,
-  weight: 250,
-  moq: 1,
-  inner_qty: 1,
-  box_qty: 25,
-  box_barcode: '',
   acc_username: 'immong',
   acc_name: '홍길동',
   acc_seller_id: '7974412345',
@@ -597,9 +683,12 @@ export function fontStack(family?: string): string {
 // 텍스트 바인딩
 // ============================================================
 
+/** 직접 입력 문구의 `{필드}` 자리표시자 */
+const FIELD_TOKEN_RE = /\{([a-zA-Z0-9_]+)\}/g;
+
 /** `{필드}` 자리표시자를 데이터로 치환 (알 수 없는 필드는 빈 문자열) */
 export function interpolate(tpl: string, data: LabelData): string {
-  return tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, key: string) => {
+  return tpl.replace(FIELD_TOKEN_RE, (_m, key: string) => {
     const v = data[key];
     return v == null ? '' : String(v);
   });
@@ -635,7 +724,7 @@ export const ELEMENT_TYPE_LABEL: Record<LabelElement['type'], string> = {
   text: '텍스트',
   barcode: '바코드',
   qr: 'QR',
-  box: '박스',
+  box: '사각형',   // 템플릿 종류 '박스 라벨' 과 헷갈리지 않게 (화면 이름은 ko.json elType.box)
   line: '선',
   image: '이미지',
 };

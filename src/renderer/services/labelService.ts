@@ -9,6 +9,7 @@
    ================================================================ */
 
 import type { AuthUser } from '../types/auth'
+import type { StockLabelDataKey } from '../utils/label/labelTypes'
 import { itemAudience, type LabelPrintItem } from './labelPrintService'
 import { fetchItemInfosByBarcodes } from './itemInfoService'
 import { isRealComposition } from './coupangNotices'
@@ -111,7 +112,8 @@ export function toLabelPrintItems(items: LabelSourceItem[]): { items: LabelPrint
         package_type: it.package_type ?? '',
         composition: it.composition ?? '',
         recommanded_age: '',
-      },
+        // 키 목록 = 편집기 필드 목록(StockLabelDataKey, qty 는 인쇄 때 장수로 채운다) — 빠지거나 남으면 typecheck 실패
+      } satisfies Record<Exclude<StockLabelDataKey, 'qty'>, unknown>,
     })
   }
   return { items: out, skipped }
