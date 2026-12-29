@@ -7,7 +7,7 @@
        ④ 주문확인            결제완료 전부 → 상품준비중
        ⑤ 미주문 고르기       상품준비중의 미주문 줄 − 창고 재고
        ⑥ 장바구니 만들기     주문 DB 에 '<날짜> 개인주문 자동' 카트
-       ⑦ Purchase Agent 처리 불러오기 → 정상 카트는 주문대기 · 나머지는 확인 필요 카트
+       ⑦ Purchase Agent 처리 불러오기 → 정상 줄은 그 카트에 · 나머지는 확인 필요 카트 (둘 다 장바구니에 남는다)
    - 규칙의 본체는 src/shared/* (화면과 공용). 이 파일은 순서 · 멈출 조건 · 기록만 맡는다.
    - 사람이 없으므로 화면이 묻던 것은 이렇게 한다:
        · "삭제 대상이 많습니다. 그래도 저장할까요?"  → 저장하지 않고 그 회차를 멈춘다
@@ -312,13 +312,14 @@ export async function runAutoOrder(ctx: AutoOrderContext, runId: string, userId:
     await updateRun(db, runId, { cart_id: cart.id, cart_name: cart.name })
     const handoff = await handoffAutoCart(ctx.purchaseAgent, { orderUserId, cartId: cart.id })
     result.handoff = handoff
-    // 넘기지 못했거나(SKIPPED · FAILED), 넘겼는데 따로 알릴 것이 있으면 알린다
+    // 넘기지 못했으면(SKIPPED · FAILED) 사유를 알린다
     if (handoff.message) warnings.push(handoff.message)
 
-    //   세트 상품은 불러오기에서 구성품 줄이 늘어난다 — 주문대기 + 확인 필요 줄 수가 보낸 줄 수보다 많을 수 있다
+    //   세트 상품은 불러오기에서 구성품 줄이 늘어난다 — 정상 + 확인 필요 줄 수가 보낸 줄 수보다 많을 수 있다
+    //   두 카트 모두 장바구니에 남는다 ([주문] 은 사람이 Purchase Agent 에서 누른다)
     const reviewLines = handoff.reviewLines ?? 0
     const summary = handoff.status === 'DONE'
-      ? `${plan.lines.length}줄을 보냈습니다 — 주문대기 ${handoff.normalLines ?? 0}줄`
+      ? `${plan.lines.length}줄을 장바구니에 담았습니다 — 정상 ${handoff.normalLines ?? 0}줄`
         + (handoff.normalCartName ? ` ("${handoff.normalCartName}")` : '')
         + (reviewLines > 0 ? ` · 확인 필요 ${reviewLines}줄 ("${handoff.reviewCartName ?? ''}")` : '')
         + (reviewLines > 0 && handoff.reviewReasons ? `\n확인 필요 사유: ${handoff.reviewReasons}` : '')

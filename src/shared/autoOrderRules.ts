@@ -44,7 +44,7 @@ export const AUTO_CART_STATE = {
   PENDING: 'PENDING',
   /** Purchase Agent 가 처리 중 (같은 카트를 두 번 처리하지 않게 잡아 둔 표시) */
   PROCESSING: 'PROCESSING',
-  /** 불러오기 · 검사를 통과해 주문대기로 넘어간 정상 카트 */
+  /** 불러오기 · 검사가 끝난 정상 카트 (장바구니에 남는다 — [주문] 은 사람이 누른다) */
   DONE: 'DONE',
   /** 사람이 봐야 하는 줄을 모은 카트 (장바구니에 남는다) */
   REVIEW: 'REVIEW',
@@ -96,7 +96,7 @@ export interface AutoOrderResult {
 export interface AutoOrderHandoffResult {
   /** DONE = 처리 끝 · SKIPPED = 연결 설정이 없어 넘기지 않음 · FAILED = 넘겼지만 실패(응답 없음 포함) */
   status: 'DONE' | 'SKIPPED' | 'FAILED'
-  /** 주문대기로 넘어간 정상 카트 */
+  /** 정상 카트 (장바구니에 있다 — [주문] 은 사람이 누른다) */
   normalCartName?: string | null
   normalLines?: number
   /** 확인이 필요한 줄을 모은 카트 */

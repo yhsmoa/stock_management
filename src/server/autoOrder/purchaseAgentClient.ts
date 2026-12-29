@@ -1,7 +1,8 @@
 /* ================================================================
    자동 주문 — Purchase Agent 에 자동 카트 넘기기 (서버 → 서버)
    - 재고관리 서버가 만든 자동 카트를 Purchase Agent 서버가 이어서 처리한다:
-       불러오기('모두' 기준) → 정상 줄은 주문대기로 · 나머지는 '확인 필요' 카트로
+       불러오기('모두' 기준) → 정상 줄은 그 카트에 남기고 · 나머지는 '확인필요' 카트로
+       (두 카트 모두 장바구니에 남는다 — [주문] 은 사람이 누른다)
      그 규칙은 Purchase Agent 가 갖고 있다 — 이 파일은 "이 카트를 처리해 달라" 고 부르기만 한다.
    - 주소 : POST {PURCHASE_AGENT_URL}/api/auto-order/personal-cart
    - 확인 : 두 서버가 같이 아는 값(AUTO_ORDER_SECRET)을 헤더로 보낸다 (사람의 로그인 쿠키가 아니다)
@@ -80,8 +81,6 @@ export async function handoffAutoCart(
       reviewCartName: data.reviewCartName ?? null,
       reviewLines: Number(data.reviewLines ?? 0),
       reviewReasons: reasonCounts.map(([reason, count]) => `${reason} ${count}`).join(' · ') || undefined,
-      // Purchase Agent 가 따로 알리는 것 (예: 나눌 수 없어 주문하지 않음)
-      message: typeof data.notice === 'string' && data.notice ? data.notice : undefined,
     }
   } catch (err: any) {
     const timedOut = err?.name === 'AbortError'
