@@ -8,7 +8,8 @@
     "dev:electron": "node scripts/dev.js",
     "dev:vite": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "vite build",
+    "build": "vite build && npm run build:server",
+    "build:server": "node scripts/build-server.mjs",
     "build:electron": "vite build && electron-builder",
     "preview": "vite preview",
     "start": "node src/server/prodServer.js"
@@ -46,6 +47,7 @@
     "concurrently": "^8.2.2",
     "electron": "^28.2.0",
     "electron-builder": "^24.9.1",
+    "esbuild": "^0.21.5",
     "typescript": "^5.3.3",
     "vite": "^5.0.12",
     "vite-plugin-electron": "^0.28.2",

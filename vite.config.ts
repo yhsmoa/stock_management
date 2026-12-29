@@ -5,6 +5,7 @@ import { coupangProxyPlugin } from './src/server/coupangProxy'
 import { qzSignProxyPlugin } from './src/server/qzSignProxy'
 import { aiProxyPlugin } from './src/server/aiProxy'
 import { dbGatewayProxyPlugin } from './src/server/dbGatewayProxy'
+import { autoOrderProxyPlugin } from './src/server/autoOrderProxy'
 
 // React 애플리케이션용 설정
 export default defineConfig({
@@ -15,6 +16,8 @@ export default defineConfig({
     coupangProxyPlugin(),
     qzSignProxyPlugin(),
     aiProxyPlugin(),
+    // 개인주문 자동 주문 — 개발 서버는 안내만 (실행은 운영 서버)
+    autoOrderProxyPlugin(),
   ],
   resolve: {
     alias: {

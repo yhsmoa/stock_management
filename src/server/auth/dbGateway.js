@@ -653,8 +653,12 @@ function createDbGateway(config, log) {
         }
       }
 
-      // 그 밖의 /api/* (쿠팡 · QZ · AI): 로그인 확인만 하고 넘긴다
-      if (!sessionOf(req)) return sendAuthRequired(res)
+      // 그 밖의 /api/* (쿠팡 · QZ · AI · 자동 주문): 로그인 확인만 하고 넘긴다
+      //   누구의 요청인지가 필요한 라우트(자동 주문 [지금 실행])는 req.siSession 을 읽는다
+      //   — 계정을 요청 본문으로 받지 않기 위해서다. { uid: si_users.id, un: username }
+      const session = sessionOf(req)
+      if (!session) return sendAuthRequired(res)
+      req.siSession = session
       next()
     }
 

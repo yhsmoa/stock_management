@@ -18,7 +18,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm install                 # install deps (Windows: respects .npmrc which skips Electron download for CI)
 npm run dev                 # Vite only, web-mode (http://localhost:5173) — uses Coupang proxy plugin
 npm run dev:electron        # full Electron app: scripts/dev.js finds a free port from 5173, boots Vite, then launches Electron with VITE_DEV_SERVER_URL
-npm run build               # Vite web build → dist/ (used by Railway)
+npm run build               # Vite web build → dist/ + 서버 묶음(build:server) → dist-server/ (used by Railway)
+npm run build:server        # src/server/autoOrder (TS) → dist-server/autoOrder.cjs (esbuild, scripts/build-server.mjs)
 npm run build:electron      # web build + electron-builder → release/ (Windows NSIS installer)
 npm start                   # Node/Express prod server (src/server/prodServer.js) serving dist/ + Coupang proxy — this is what Railway runs
 ```
@@ -47,7 +48,7 @@ When adding or changing a Coupang endpoint, update **both** files. Per-user keys
 ### Supabase data model
 All tables share the `si_` prefix and are queried via `@supabase/supabase-js`. The browser holds **no Supabase key**: the client points at this server (`/api/sb`, `/api/sb-order`) and the server adds the secret key after checking the login cookie ("로그인 · DB 게이트웨이" below). Tables actually used by the code:
 
-`si_users`, `si_stocks`, `si_coupang_items`, `si_coupang_returns`, `si_q_barcode`, `si_rg_items`, `si_rg_item_data`, `si_rg_views`, `si_shipment_list`, `si_shipment_scan`, `si_purchase_training_snapshots`, `si_outbound_carts`, `si_outbound_cart_items`.
+`si_users`, `si_stocks`, `si_coupang_items`, `si_coupang_returns`, `si_q_barcode`, `si_rg_items`, `si_rg_item_data`, `si_rg_views`, `si_shipment_list`, `si_shipment_scan`, `si_purchase_training_snapshots`, `si_outbound_carts`, `si_outbound_cart_items`, `si_auto_order_settings`, `si_auto_order_runs`.
 
 Most tables are keyed by `user_id` (= `si_users.id` UUID) so data is partitioned per logged-in user. Large reads page through in 1000-row batches (`.range(from, from+999)` in a loop) — see `fetchCoupangItems` for the canonical pattern.
 
@@ -66,7 +67,7 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **Commit style**: Conventional Commits in Korean (`feat:`, `fix:`, `refactor:`, `style:` + Korean summary). See `git log` for examples.
 - **Path alias**: `@/*` → `src/*` (configured in `tsconfig.json` and `vite.config.ts`).
 - **TypeScript**: `strict: true`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch` are all on. Don't silence them with `// @ts-ignore`; fix the underlying issue.
-- **Env vars**: The renderer reads only `VITE_ORDER_SUPABASE_URL` (주문 DB 기능을 켤지 표시 — 비밀 아님). **`VITE_` 값은 빌드된 JS 에 그대로 들어가 누구나 볼 수 있으니 키를 두지 않는다.** The prod server uses `PORT`, the gateway vars `SESSION_SECRET` (32자 이상) · `SUPABASE_URL`(없으면 `VITE_SUPABASE_URL`) · `SUPABASE_SECRET_KEY` · `ORDER_SUPABASE_URL`(없으면 `VITE_ORDER_SUPABASE_URL`) · `ORDER_SUPABASE_SECRET_KEY`, plus `QZ_CERTIFICATE` / `QZ_PRIVATE_KEY` (라벨 인쇄 서명 — 아래 절) and `OPENAI_API_KEY` / `OPENAI_MODEL`(선택, 기본값은 `ai/inquiryReplyAi.js` 의 `DEFAULT_MODEL`) (고객문의 AI 답변 — 아래 절). The Vite dev server reads the same vars from `.env` (no `VITE_` prefix, so they never reach the browser). No other env vars — if you think you need one, check if a header-based per-user key (Coupang pattern) fits better.
+- **Env vars**: The renderer reads only `VITE_ORDER_SUPABASE_URL` (주문 DB 기능을 켤지 표시 — 비밀 아님). **`VITE_` 값은 빌드된 JS 에 그대로 들어가 누구나 볼 수 있으니 키를 두지 않는다.** The prod server uses `PORT`, the gateway vars `SESSION_SECRET` (32자 이상) · `SUPABASE_URL`(없으면 `VITE_SUPABASE_URL`) · `SUPABASE_SECRET_KEY` · `ORDER_SUPABASE_URL`(없으면 `VITE_ORDER_SUPABASE_URL`) · `ORDER_SUPABASE_SECRET_KEY`, plus `QZ_CERTIFICATE` / `QZ_PRIVATE_KEY` (라벨 인쇄 서명 — 아래 절), `OPENAI_API_KEY` / `OPENAI_MODEL`(선택, 기본값은 `ai/inquiryReplyAi.js` 의 `DEFAULT_MODEL`) (고객문의 AI 답변 — 아래 절) and `PURCHASE_AGENT_URL` / `AUTO_ORDER_SECRET`(32자 이상, Purchase Agent 와 같은 값) (개인주문 자동 주문 — 아래 절, 없으면 카트만 만들고 넘기지 않는다). The Vite dev server reads the same vars from `.env` (no `VITE_` prefix, so they never reach the browser). No other env vars — if you think you need one, check if a header-based per-user key (Coupang pattern) fits better.
 
 ### 고객문의 AI 답변 (2026-10-06)
 `/cs/customer-inquiry` 표 우측 위 [AI 답변] → 미답변 행에 예상 답변 초안 → 담당자가 고쳐서 [확정] → 기존 답변 전송 경로로 쿠팡에 보낸다.
@@ -298,6 +299,23 @@ Electron is built separately via `scripts/build-electron.mjs` (called manually; 
 - **결과 5종**(`StopOutcome`): `completed` · `needsCheck`(취소는 접수됨 — 완료 미확인 또는 일부 옵션 거절. **화면·DB 는 취소로 반영**) · `failed`(바뀐 것 없음) · `unknown`(응답 없음 · 5xx · 412 시간 초과 · "롤백에 실패" 거절 — 반영하지 않고 자동 재시도도 안 함) · `notSent`(중단). 중단은 묶음 사이에서만 — 접수한 묶음은 확인까지 마친다.
 - **반영**: 처리된 줄에 `cancel_count` = 처리 전 값 + 처리 수량(같은 줄이 여러 접수 건에 나오면 합침, 주문 수량 이하) · 전량이면 `canceled=true` 를 화면과 `coupang_personal_orders` 에 같이 쓴다. 고객 요청 줄은 `release_stop=false` 도 쓴다(일부 수량 요청이면 남은 수량이 다시 출고 대상). 다음 [주문 업데이트] 가 쿠팡 값으로 덮는다. 취소된 줄은 상품명 앞 빨간 '취소' 표시(`.po-canceled-chip`, `data-no-copy`)가 붙고 [배송준비] · 사입관리 '개인' 수량 · **출고준비 배정**에서 빠진다(2026-11-12 부터 `canceled` 줄 제외).
 - **프록시**: `POST /api/coupang/order-cancel`(기존 라우트 — body 를 숫자로 검증하고 `coupangStatus` 를 같이 준다. 고객문의 드로어는 `data` 만 쓴다) · `GET /api/coupang/return-request-detail?receiptId=` · `PATCH /api/coupang/return-request-stop`. 셋 다 **양쪽**에 있다.
+
+### 개인주문 — 자동 주문 (2026-12-29)
+정해 둔 요일 · 시각에 **서버가** 개인주문의 수동 흐름을 대신 돈다 (화면이 꺼져 있어도). `/personal-order` [장바구니] › **[자동 설정]** 에서 켜기 · 요일 · 시각을 정하고, 같은 창에서 최근 실행 기록을 보고 [지금 실행] 을 누를 수 있다.
+- **단계** (`src/server/autoOrder/autoOrderRunner.ts`): ① 사전 점검(계정 · 쿠팡 키 · 주문 계정 · 주문 DB 칸 — 쿠팡에 손대기 전) → ② 쿠팡 주문 업데이트 → ③ 바코드 연결 → ④ **결제완료 전부 주문확인**(되돌릴 수 없다) → ⑤ 미주문 고르기 → ⑥ 주문 DB 에 `<한국 날짜> 개인주문 자동` 카트(같은 날 또 돌면 ` (2)` …) → ⑦ Purchase Agent 에 넘김. ④ 뒤에 실패해도 다음 실행이 남은 미주문 줄을 다시 고른다(이미 카트에 담긴 줄은 빠진다).
+- **규칙은 화면과 같은 코드** — `src/shared/`: `personalOrderCore.ts`(발주서 · 반품요청 조회 순서 · 응답 → 행 · 저장 + 정리) · `barcodeMatchingCore.ts`(6단계 매칭) · `orderFulfillmentCore.ts`(미주문 · 카트 · 색 점 판정) · `autoOrderRules.ts`(실행 칸 · 미주문 − 재고 · 카트 이름 · 카트 줄 모양). 이 폴더의 파일은 브라우저 값 · DB 연결을 직접 가져오지 않고 **인자로 받는다**(`…With(db, …)`). 화면의 `services/personalOrderService` · `barcodeMatchingService` · `orderFulfillmentService` 는 같은 본체에 화면 연결을 넘기는 얇은 함수다 — 규칙을 고칠 때는 `src/shared/` 를 고친다.
+- **서버 묶음**: `prodServer.js` 는 CJS 라 TS 를 못 읽는다 → `npm run build` 가 `src/server/autoOrder/` 를 `dist-server/autoOrder.cjs` 로 묶고(esbuild) `prodServer.js` 가 require 한다. 묶음이 없으면 자동 주문만 꺼지고 사이트는 뜬다. 쿠팡 호출은 `prodServer.js` 의 `coupangOrdersheets` · `coupangReturnRequests` · `coupangAcknowledge` 를 프록시 라우트와 같이 쓴다(경로가 한 곳). **개발 서버에서는 돌지 않는다** — `autoOrderProxy.ts` 가 [지금 실행] 에 안내만 한다(쿠팡이 Railway 주소만 받고, 개발 PC 가 운영 DB 에 주문확인 · 카트를 만들면 안 되므로).
+- **무엇을 보내나** (`planAutoOrder`): 손으로 하던 "상품준비중 탭 + 미주문 필터 + 전체 선택" 과 같은 줄 — 상품준비중(+ 진행 중인 추가발송) · 취소 아님 · 출고중지/반품 요청 아님 · 중국 주문 상태 '미주문'(주문 이력도, 장바구니(NEW) · 주문대기(ORDER) 카트에도 없음). 전량취소 · 확인 필요는 자동으로 다시 주문하지 않는다. 수량 = 남은 수량(주문 − 취소, 추가발송 줄은 추가발송 남은 수량).
+- **창고 재고만큼 뺀다** (2026-12-29 운영자 결정): 바코드별 `재고 − 출고 카트 예약` 을 주문일이 이른 줄부터 채우고 모자란 수량만 보낸다. 재고는 후보만 쓰지 않는다 — 송장 전인데 중국 주문으로 다 채워지지 않는 줄(전량취소 · 주문확인이 안 된 결제완료 등)도 같은 순서로 재고를 쓴다([출고준비] '재고 — 미주문건만' 과 같은 생각). 바코드 없는 줄은 재고를 알 수 없어 전부 보낸다. 재고(`si_stocks`)는 줄이지 않는다.
+- **혼용률 · 권장연령을 같이 넘긴다**: 카트 줄에 혼용률(직접 입력값 → 쿠팡 값, `pickComposition` — 라벨과 같은 우선순위) · 권장연령(`si_item_info`)을 싣는다. 손으로 보내는 [장바구니] › 전송은 넘기지 않는다(같은 `personalCartItemOf` 로 만들고 두 칸만 null).
+- **사람이 없어서 다르게 하는 것**: "삭제 대상이 많습니다. 저장할까요?" → 저장하지 않고 그 회차를 멈춘다 · 송장 PDF · 운송장 · 비고 정리는 하지 않는다(사람이 [주문 업데이트] 할 때 정리된다) · 주문확인은 쿠팡이 묶음별로 성공이라고 답한 것만 상품준비중으로 반영한다(화면은 하나라도 성공하면 전부 반영).
+- **실행 시각** (`dueSlotAt`): 요일 · 시각은 한국 시간. 그 시각이 지나고 1시간 안에 서버가 살아 있으면 실행한다(배포로 잠깐 꺼져도 놓치지 않게, 더 늦으면 건너뜀). 설정을 **저장한 뒤의** 실행 칸만 돈다(저장 시각은 DB 가 적는다). 같은 칸 두 번 · 같은 계정 겹쳐 돌기는 DB 의 유일 조건(`si_auto_order_runs`)이 막는다 — 서버가 다시 시작돼도 같다. 실행 중 표시가 10분 넘게 멈추면 '끊김'(FAILED)으로 정리한다.
+- **DB**: 메인 DB `docs/sql/2026-12-29_si_auto_order.sql`(`si_auto_order_settings` 계정당 1행 · `si_auto_order_runs` 실행 1회 = 1행, 건수는 `result` jsonb = `AutoOrderResult`). 주문 DB `purchase_agent/sql/2026-12-29_ft_carts_auto.sql`(`ft_carts.is_auto` · `auto_state`). **둘 다 실행해야 돈다** — 주문 DB 칸이 없으면 ①에서 멈춘다(운영 DB 에는 2026-12-29 에 실행했다). 설정 · 실행 기록은 화면이 DB 를 직접 읽고 쓴다(`services/autoOrderService.ts`), 서버가 받는 주소는 `POST /api/auto-order/run` 하나 — 계정은 요청 본문이 아니라 로그인 세션(`req.siSession`, 게이트웨이가 싣는다)에서 읽는다.
+- **Purchase Agent 로 넘기기** (`purchaseAgentClient.ts`): `POST {PURCHASE_AGENT_URL}/api/auto-order/personal-cart` + 헤더 `x-auto-order-secret`(= `AUTO_ORDER_SECRET`). 그쪽이 불러오기('모두' 기준) → 검사 → 정상 줄은 주문대기, 나머지는 `<카트 이름> 확인필요` 카트로 나눈다(규칙은 purchase_agent `lib/server/autoCart/`). 주문대기까지만 간다 — 1688 실제 구매는 사람이 데스크톱 앱(auto-1688-order)에서 한다. 연결 설정이 없거나 실패하면 카트는 장바구니에 남고 실행은 '일부만 됨' — 응답을 못 받았을 때 다시 보내지 않는다.
+- **정상 기준** (2026-12-29 운영자 결정): 중국옵션 ~ 혼용률이 모두 있고(권장연령은 아직 보지 않는다 — 키즈 기준은 뒤에 정하기로 함), 최근 14일 **같은 바코드**의 주문 실패 이력이 없을 것(실패 뒤 다시 정상 주문됐으면 풀림).
+- 화면: `components/personal-order/AutoOrderSettingsModal.tsx` + `useAutoOrderSettings.ts`, 스타일 `.po-auto-`(PersonalOrder.css).
+- **같이 고친 것**: 쿠팡 조회 날짜를 한국 날짜로 계산한다(예전에는 UTC 로 잘라 한국 시각 00~09시에 그날 새벽 주문이 조회 범위에서 빠졌다 — 화면의 [주문 업데이트] 도 같이 고쳐졌다). `batchIn` 조회에 1000행 루프를 넣었다.
+- 아직 안 한 것: 쿠팡이 등록 주소만 받아 ② · ④ 는 배포 뒤에만 확인된다(로컬에서는 ⑤ 를 읽기 전용으로만 돌려 봤다). 실패 알림은 따로 보내지 않는다(창의 실행 기록에서 본다).
 
 ## Reference
 

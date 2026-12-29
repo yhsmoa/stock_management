@@ -24,6 +24,8 @@ import DeliveryInstructModal from '../components/personal-order/DeliveryInstruct
 import { useDeliveryInstruct } from '../components/personal-order/useDeliveryInstruct'
 import ShipmentStopModal from '../components/personal-order/ShipmentStopModal'
 import { useShipmentStop } from '../components/personal-order/useShipmentStop'
+import AutoOrderSettingsModal from '../components/personal-order/AutoOrderSettingsModal'
+import { useAutoOrderSettings } from '../components/personal-order/useAutoOrderSettings'
 import StockExcelImportModal from '../components/inventory/StockExcelImportModal'
 import { EXTRA_SHIP_LABEL, extraShipQtyOf, isExtraShipPending } from '../services/extraShipmentService'
 import type { OrderRowPatch } from '../services/personalOrderService'
@@ -149,6 +151,9 @@ const PersonalOrder: React.FC = () => {
   }, [applyRowPatches, handleSelectAll])
   const shipmentStop = useShipmentStop(items, getSelectedRows, getUserId, applyShipmentStopped, handleUpdate)
 
+  // ── [장바구니] › [자동 설정] — 요일 · 시각에 서버가 자동으로 주문 (설정 · 실행 기록 창) ──
+  const autoOrder = useAutoOrderSettings(getUserId)
+
   // ── 셀 선택(엑셀 UX): 1클릭 → 셀 활성, Ctrl+C → 텍스트 복사 ─────
   const [focusedCell, setFocusedCell] = useState<{ rowKey: string; colKey: string } | null>(null)
 
@@ -271,7 +276,7 @@ const PersonalOrder: React.FC = () => {
             엑셀
           </button>
 
-          {/* ── [장바구니]: 전송 / 복사 ── */}
+          {/* ── [장바구니]: 전송 / 복사 / 자동 설정 ── */}
           <DropdownMenu label="장바구니" align="right">
             <DropdownItem
               onClick={handleOrderSend}
@@ -281,6 +286,9 @@ const PersonalOrder: React.FC = () => {
             </DropdownItem>
             <DropdownItem onClick={handleOrderCopy}>
               복사
+            </DropdownItem>
+            <DropdownItem onClick={autoOrder.openModal}>
+              자동 설정
             </DropdownItem>
           </DropdownMenu>
         </div>
@@ -917,6 +925,9 @@ const PersonalOrder: React.FC = () => {
 
       {/* ── 출고중지 — 선택한 상품준비중 주문을 쿠팡에서 취소 ───── */}
       <ShipmentStopModal state={shipmentStop} />
+
+      {/* ── 자동 설정 — 요일 · 시각에 서버가 자동 주문 (설정 · 실행 기록) ── */}
+      <AutoOrderSettingsModal state={autoOrder} />
 
       {/* ── 재고처리 — 재고 엑셀 차감(기본) · 추가 ─────────────── */}
       {stockImportOpen && <StockExcelImportModal initialMode="deduct" onClose={closeStockImport} />}

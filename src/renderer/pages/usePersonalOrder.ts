@@ -43,6 +43,7 @@ import {
   type ShipmentDetailRow,
 } from '../services/orderFulfillmentService'
 import {
+  barcodeLinkTargets,
   fetchRgItemsWithBarcode,
   matchBarcodes,
   saveBarcodes,
@@ -284,11 +285,6 @@ export function getRowKey(r: PersonalOrderRow): string {
 function orderedAtMs(r: PersonalOrderRow): number {
   const t = r.ordered_at ? new Date(r.ordered_at).getTime() : 0
   return Number.isFinite(t) ? t : 0
-}
-
-/** [바코드 연결] 대상 — 바코드가 빈 주문 줄 */
-function barcodeLinkTargets(rows: PersonalOrderRow[]): PersonalOrderRow[] {
-  return rows.filter((r) => !r.barcode)
 }
 
 // ── 출고준비 배정 (rowKey → 값) ─────────────────────────────────────

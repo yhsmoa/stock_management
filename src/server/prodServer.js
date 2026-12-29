@@ -3,6 +3,7 @@
    - Express: 로그인 · DB 게이트웨이 + 쿠팡 API 프록시 + QZ Tray 서명(라벨 인쇄) + 고객문의 AI 답변(OpenAI) + dist/ 정적 파일 서빙 + SPA fallback
    - coupangProxy.ts · qzSignProxy.ts (Vite 전용)의 로직을 CommonJS로 재구현
    - AI 답변은 ai/inquiryReplyAi.js 를 aiProxy.ts 와 공용으로 쓴다 (라우트 껍데기만 여기)
+   - 개인주문 자동 주문은 autoOrder/ (TS) 를 묶은 dist-server/autoOrder.cjs 를 쓴다 (맨 아래 절)
    ================================================================ */
 
 const express = require('express')
@@ -76,7 +77,7 @@ function generateAuth(method, apiPath, queryString, accessKey, secretKey) {
  * 본문이 같은 모양이어도 HTTP 상태로만 원인을 가를 수 있는 라우트(송장 업로드)가 쓴다.
  * 빈 응답 · 비JSON 응답은 callCoupangAPI 와 같이 throw (err.status = HTTP 상태).
  */
-async function callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode) {
+async function callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode, signal) {
   const baseUrl = 'https://api-gateway.coupang.com'
   const queryString = queryParams
     ? new URLSearchParams(queryParams).toString()
@@ -97,6 +98,8 @@ async function callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey,
     headers,
   }
   if (body) options.body = JSON.stringify(body)
+  // 제한 시간 — 넘겨받았을 때만 (사람이 없는 자동 주문이 응답 없는 요청에 영영 묶이지 않게)
+  if (signal) options.signal = signal
 
   const response = await fetch(fullUrl, options)
   const text = await response.text()
@@ -120,9 +123,54 @@ async function callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey,
 }
 
 /** 쿠팡 호출 → 본문만 (기존 라우트 공용 — HTTP 상태와 무관하게 쿠팡 JSON 을 그대로 돌려준다) */
-async function callCoupangAPI(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode) {
-  const { body: result } = await callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode)
+async function callCoupangAPI(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode, signal) {
+  const { body: result } = await callCoupangAPIWithStatus(method, apiPath, queryParams, accessKey, secretKey, body, vendorCode, signal)
   return result
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 발주서 · 반품요청 · 주문확인 — 쿠팡 호출 함수
+//   프록시 라우트(아래)와 개인주문 자동 주문(맨 아래 절)이 같은 함수를 쓴다 — 경로를 한 곳에 둔다.
+//   (개발 서버 coupangProxy.ts 에는 같은 경로가 따로 있다 — 바꿀 때 같이 고친다)
+//   keys = { accessKey, secretKey, vendorCode } · 결과 = 쿠팡 응답 본문
+// ══════════════════════════════════════════════════════════════════
+
+/** 발주서 목록 (일단위 페이징) — query: createdAtFrom · createdAtTo · status · maxPerPage? · nextToken? */
+function coupangOrdersheets(keys, query, signal) {
+  const apiPath = `/v2/providers/openapi/apis/api/v5/vendors/${keys.vendorCode}/ordersheets`
+  const params = {
+    createdAtFrom: query.createdAtFrom,
+    createdAtTo: query.createdAtTo,
+    status: query.status,
+    maxPerPage: query.maxPerPage || '50',
+  }
+  if (query.nextToken) params.nextToken = query.nextToken
+  return callCoupangAPI('GET', apiPath, params, keys.accessKey, keys.secretKey, null, keys.vendorCode, signal)
+}
+
+/** 반품/취소 요청 목록 — 출고중지요청(RU) / 반품접수(UC). query 는 발주서와 같다 */
+function coupangReturnRequests(keys, query, signal) {
+  const apiPath = `/v2/providers/openapi/apis/api/v6/vendors/${keys.vendorCode}/returnRequests`
+  const params = {
+    createdAtFrom: query.createdAtFrom,
+    createdAtTo: query.createdAtTo,
+    status: query.status,
+    maxPerPage: query.maxPerPage || '50',
+  }
+  if (query.nextToken) params.nextToken = query.nextToken
+  return callCoupangAPI('GET', apiPath, params, keys.accessKey, keys.secretKey, null, keys.vendorCode, signal)
+}
+
+/** 주문확인 (결제완료 → 상품준비중) — shipmentBoxIds: 숫자 배열 (최대 50) */
+function coupangAcknowledge(keys, shipmentBoxIds, signal) {
+  const apiPath = `/v2/providers/openapi/apis/api/v4/vendors/${keys.vendorCode}/ordersheets/acknowledgement`
+  return callCoupangAPI(
+    'PUT', apiPath, null,
+    keys.accessKey, keys.secretKey,
+    { vendorId: keys.vendorCode, shipmentBoxIds },
+    keys.vendorCode,
+    signal,
+  )
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -183,11 +231,7 @@ app.get('/api/coupang/ordersheets', async (req, res) => {
       return res.status(400).json({ success: false, error: 'createdAtFrom, createdAtTo, status 파라미터 필수' })
     }
 
-    const apiPath = `/v2/providers/openapi/apis/api/v5/vendors/${keys.vendorCode}/ordersheets`
-    const params = { createdAtFrom, createdAtTo, status, maxPerPage: maxPerPage || '50' }
-    if (nextToken) params.nextToken = nextToken
-
-    const result = await callCoupangAPI('GET', apiPath, params, keys.accessKey, keys.secretKey, null, keys.vendorCode)
+    const result = await coupangOrdersheets(keys, { createdAtFrom, createdAtTo, status, maxPerPage, nextToken })
     res.json({ success: true, data: result })
   } catch (error) {
     console.error('[prod-server] ordersheets 오류:', error.message)
@@ -207,11 +251,7 @@ app.get('/api/coupang/return-requests', async (req, res) => {
       return res.status(400).json({ success: false, error: 'createdAtFrom, createdAtTo, status 파라미터 필수' })
     }
 
-    const apiPath = `/v2/providers/openapi/apis/api/v6/vendors/${keys.vendorCode}/returnRequests`
-    const params = { createdAtFrom, createdAtTo, status, maxPerPage: maxPerPage || '50' }
-    if (nextToken) params.nextToken = nextToken
-
-    const result = await callCoupangAPI('GET', apiPath, params, keys.accessKey, keys.secretKey, null, keys.vendorCode)
+    const result = await coupangReturnRequests(keys, { createdAtFrom, createdAtTo, status, maxPerPage, nextToken })
     res.json({ success: true, data: result })
   } catch (error) {
     console.error('[prod-server] return-requests 오류:', error.message)
@@ -230,13 +270,7 @@ app.put('/api/coupang/ordersheets-acknowledge', async (req, res) => {
       return res.status(400).json({ success: false, error: 'shipmentBoxIds 배열 필수' })
     }
 
-    const apiPath = `/v2/providers/openapi/apis/api/v4/vendors/${keys.vendorCode}/ordersheets/acknowledgement`
-    const result = await callCoupangAPI(
-      'PUT', apiPath, null,
-      keys.accessKey, keys.secretKey,
-      { vendorId: keys.vendorCode, shipmentBoxIds },
-      keys.vendorCode,
-    )
+    const result = await coupangAcknowledge(keys, shipmentBoxIds)
     res.json({ success: true, data: result })
   } catch (error) {
     console.error('[prod-server] ordersheets-acknowledge 오류:', error.message)
@@ -970,6 +1004,51 @@ app.post('/api/ai/inquiry-replies', async (req, res) => {
 })
 
 // ══════════════════════════════════════════════════════════════════
+// 개인주문 자동 주문 — 정해 둔 요일 · 시각에 서버가 실행 (화면이 꺼져 있어도)
+//   주문 업데이트 → 바코드 연결 → 결제완료 전부 주문확인 → 미주문(− 창고 재고) → 자동 카트 → Purchase Agent
+//   · 코드는 src/server/autoOrder/ (TS) — `npm run build` 가 dist-server/autoOrder.cjs 로 묶는다
+//     (규칙을 화면과 같은 코드 src/shared/* 로 쓰기 위해 TS 로 두었다)
+//   · 설정 · 실행 기록은 화면이 DB 를 직접 읽고 쓴다 (si_auto_order_settings · si_auto_order_runs)
+//   · 이 서버가 받는 것은 [지금 실행] 하나 — 계정은 로그인 세션(req.siSession)에서 읽는다
+//   · 개발 서버(autoOrderProxy.ts)에는 실행 기능이 없다 (안내만) — 쿠팡은 이 서버의 주소만 받는다
+//   · 환경변수: PURCHASE_AGENT_URL · AUTO_ORDER_SECRET (없으면 카트만 만들고 넘기지 않는다)
+// ══════════════════════════════════════════════════════════════════
+
+/** 자동 주문의 쿠팡 요청 제한 시간 — X-EXTENDED-TIMEOUT(90초)보다 조금 길게 */
+const AUTO_ORDER_COUPANG_TIMEOUT_MS = 120000
+
+/** 묶음(dist-server)을 불러 자동 주문을 만든다 — 묶음이 없으면 null (사이트는 그대로 뜬다) */
+function loadAutoOrder() {
+  let createAutoOrder
+  try {
+    ;({ createAutoOrder } = require('../../dist-server/autoOrder.cjs'))
+  } catch (error) {
+    console.error('[prod-server] 자동 주문 묶음(dist-server/autoOrder.cjs)을 불러오지 못해 자동 주문이 꺼집니다:', error.message)
+    return null
+  }
+  const timeout = () => AbortSignal.timeout(AUTO_ORDER_COUPANG_TIMEOUT_MS)
+  return createAutoOrder({
+    env: process.env,
+    coupang: {
+      ordersheets: (keys, params) => coupangOrdersheets(keys, params, timeout()),
+      returnRequests: (keys, params) => coupangReturnRequests(keys, params, timeout()),
+      acknowledge: (keys, shipmentBoxIds) => coupangAcknowledge(keys, shipmentBoxIds, timeout()),
+    },
+    log: console,
+  })
+}
+
+const autoOrder = loadAutoOrder()
+
+// ── POST /api/auto-order/run — 로그인한 계정의 자동 주문을 지금 한 번 ──
+app.post('/api/auto-order/run', (req, res) => {
+  if (!autoOrder) {
+    return res.status(503).json({ success: false, message: '서버에 자동 주문 기능이 준비되지 않았습니다.' })
+  }
+  autoOrder.handleRunNow(req, res)
+})
+
+// ══════════════════════════════════════════════════════════════════
 // 정적 파일 서빙 + SPA fallback
 // ══════════════════════════════════════════════════════════════════
 
@@ -986,4 +1065,6 @@ app.get('*', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`[prod-server] 서버 시작: http://localhost:${PORT}`)
+  // 정해 둔 시각 지켜보기 — 서버가 뜬 뒤에 시작한다
+  if (autoOrder) autoOrder.start()
 })

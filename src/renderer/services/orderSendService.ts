@@ -13,6 +13,7 @@ import { orderSupabase, isOrderSupabaseConfigured } from './orderSupabase'
 import type { PersonalOrderRow } from './personalOrderService'
 import type { RgItem } from '../types/purchase'
 import { noteTextOf } from './purchaseNoteService'
+import { personalCartItemOf } from '../../shared/autoOrderRules'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 const INSERT_CHUNK = 1000
@@ -208,18 +209,15 @@ export async function sendPersonalOrdersPre(
   const { cartId, cartName: trimmedName, startSeq } = await resolveCart(orderUserId, target)
 
   // ── (2) payload 매핑 ──
-  const payload = rows.map((r, idx) => ({
-    item_name: r.item_name,
-    option_name: r.option_name,
-    order_qty: r.shipping_count,
-    barcode: r.barcode,
-    vendor_option_id: r.vendor_item_id,
-    user_id: orderUserId,
-    cart_id: cartId,
-    cart_name: trimmedName,
-    shipment_type: 'PERSONAL' as const,
-    personal_order_no: r.order_id,
-    cart_seq: startSeq + idx,
+  //   줄 모양은 자동 주문과 같은 함수로 만든다 (src/shared/autoOrderRules.ts).
+  //   손으로 보낼 때는 혼용률 · 권장연령을 넘기지 않는다 (null — 주문 프로젝트의 불러오기가 채운다).
+  const payload = rows.map((r, idx) => personalCartItemOf({
+    row: r,
+    orderQty: r.shipping_count,
+    orderUserId,
+    cartId,
+    cartName: trimmedName,
+    cartSeq: startSeq + idx,
   }))
 
   // ── (3) 아이템 insert ──

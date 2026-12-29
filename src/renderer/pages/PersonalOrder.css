@@ -916,3 +916,309 @@
   border-color: #4A8CF7;
   box-shadow: 0 0 0 2px rgba(74, 140, 247, 0.2);
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   [장바구니] › [자동 설정] 창 — components/personal-order/AutoOrderSettingsModal.tsx
+   틀은 공용 modal-overlay · order-modal-* , 이 창 전용 규칙만 .po-auto-
+   색은 파랑(#4A8CF7) 한 톤 + 상태 표시(초록 · 앰버 · 빨강)
+   ══════════════════════════════════════════════════════════════════ */
+
+.po-auto-modal {
+  max-height: 86vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.po-auto-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1F2937;
+}
+
+.po-auto-desc {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6B7280;
+}
+
+/* ── 설정 줄 (라벨 + 값) ── */
+.po-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.po-auto-label {
+  width: 34px;
+  flex: none;
+  font-size: 12.5px;
+  color: #374151;
+}
+
+.po-auto-weekdays {
+  display: flex;
+  gap: 6px;
+}
+
+.po-auto-weekday {
+  width: 36px;
+  height: 32px;
+  border: 1px solid #D1D5DB;
+  border-radius: 6px;
+  background: #FFFFFF;
+  font-size: 13px;
+  color: #374151;
+  cursor: pointer;
+}
+
+.po-auto-weekday.active {
+  border-color: #4A8CF7;
+  background: #EBF2FE;
+  color: #2563EB;
+  font-weight: 600;
+}
+
+.po-auto-weekday:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* ── 실행 시각 — 누르면 오전 · 오후 · 분 칩이 뜬다 (components/personal-order/RunTimePicker.tsx) ── */
+.po-auto-time-wrap {
+  position: relative;
+}
+
+.po-auto-time-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 12px;
+  border: 1px solid #D1D5DB;
+  border-radius: 6px;
+  background: #FFFFFF;
+  font-family: inherit;
+  color: #1F2937;
+  cursor: pointer;
+}
+
+.po-auto-time-btn:hover:not(:disabled) {
+  border-color: #9CA3AF;
+}
+
+.po-auto-time-btn.open,
+.po-auto-time-btn:focus-visible {
+  outline: none;
+  border-color: #4A8CF7;
+  box-shadow: 0 0 0 2px rgba(74, 140, 247, 0.2);
+}
+
+.po-auto-time-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.po-auto-time-meridiem {
+  font-size: 12px;
+  color: #6B7280;
+}
+
+.po-auto-time-value {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.po-auto-time-caret {
+  font-size: 10px;
+  color: #9CA3AF;
+}
+
+/* 선택 창 — 버튼 바로 아래. 한 줄에 12칸이라 창 안에서 가로로 다 들어간다 */
+.po-auto-time-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  padding: 10px 12px;
+  border: 1px solid #E5E7EB;
+  border-radius: 10px;
+  background: #FFFFFF;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.po-auto-time-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.po-auto-time-row + .po-auto-time-row {
+  margin-top: 4px;
+}
+
+.po-auto-time-row-label {
+  width: 26px;
+  flex: none;
+  font-size: 11.5px;
+  line-height: 28px;
+  color: #6B7280;
+}
+
+.po-auto-time-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 30px);
+  gap: 4px;
+}
+
+.po-auto-time-chip {
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #F8FAFC;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: #374151;
+  cursor: pointer;
+}
+
+.po-auto-time-chip:hover {
+  border-color: #BFDBFE;
+  background: #EBF2FE;
+  color: #2563EB;
+}
+
+.po-auto-time-chip.active {
+  border-color: #4A8CF7;
+  background: #4A8CF7;
+  font-weight: 600;
+  color: #FFFFFF;
+}
+
+.po-auto-time-divider {
+  height: 1px;
+  margin: 8px 0;
+  background: #F3F4F6;
+}
+
+.po-auto-hint {
+  font-size: 12px;
+  color: #9CA3AF;
+}
+
+.po-auto-next {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: #374151;
+}
+
+.po-auto-invalid {
+  color: #B45309;
+}
+
+/* ── 최근 실행 ── */
+.po-auto-runs-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.po-auto-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid #E5E7EB;
+  border-radius: 6px;
+}
+
+.po-auto-run {
+  padding: 8px 10px;
+  border-bottom: 1px solid #F3F4F6;
+}
+
+.po-auto-run:last-child {
+  border-bottom: none;
+}
+
+.po-auto-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.po-auto-run-time {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1F2937;
+}
+
+.po-auto-run-kind {
+  font-size: 11.5px;
+  color: #6B7280;
+}
+
+.po-auto-badge {
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.po-auto-badge.running { border-color: #BFDBFE; background: #EFF6FF; color: #2563EB; }
+.po-auto-badge.ok      { border-color: #BBF7D0; background: #F0FDF4; color: #15803D; }
+.po-auto-badge.warn    { border-color: #FCD34D; background: #FFFBEB; color: #B45309; }
+.po-auto-badge.error   { border-color: #FECACA; background: #FEF2F2; color: #DC2626; }
+
+.po-auto-run-message {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.po-auto-run-counts {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #6B7280;
+}
+
+.po-auto-empty {
+  padding: 10px 0;
+  font-size: 12.5px;
+  color: #9CA3AF;
+}
+
+/* ── 안내 줄 ── */
+.po-auto-notice {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.po-auto-notice.ok    { border-color: #BBF7D0; background: #F0FDF4; color: #15803D; }
+.po-auto-notice.error { border-color: #FECACA; background: #FEF2F2; color: #DC2626; }
+
+.po-auto-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: inherit;
+  color: #2563EB;
+  text-decoration: underline;
+  cursor: pointer;
+}
