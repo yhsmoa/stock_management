@@ -5,7 +5,7 @@
      어느 값으로 줄을 세웠는지 보이게 한다.
    - 한 줄에 다섯 장, 두 줄이 한 화면에 꼭 맞는 높이. 이미지는 남는 높이만큼만(원본 230px 이내) 그린다.
    - 카드를 누르면 로켓그로스 사입이 그 상품명을 검색한 상태로 열린다.
-   - 맨 아래 '합계'는 🛒 · 주문 · C.in · 창고 넷을 더한 값이다.
+   - 맨 아래 '합계'는 🛒 · 주문 · C.in · C.재고 · 창고 다섯을 더한 값이다 (C.재고는 2026-12-29 추가).
    - 값이 0 이면 '-' 로 흐리게, 음수(반품이 더 많은 경우)는 그대로 빨갛게 보여 준다.
    ================================================================ */
 
@@ -20,31 +20,47 @@ import {
   type RankingBasis,
 } from '../../services/productRankingService'
 
-// ── 수량 칸 정의 (윗줄 판매량 넷 · 아랫줄 수량 넷) ───────────────
+// ── 수량 칸 정의 (윗줄 판매량 넷 · 아랫줄 수량 다섯) ─────────────
 //   basis 가 있는 넷이 순위 기준이 될 수 있는 판매량이다.
+//   아랫줄의 순서는 사입관리 표의 열 순서와 같다 (🛒 · 주문 · C.in · C.재고 · 창고).
+type StatKey = keyof Pick<
+  ProductRankingRow,
+  'personal' | 'period' | 'd7' | 'd30' | 'cart' | 'order' | 'cIn' | 'cStock' | 'warehouse'
+>
+
 interface StatDef {
-  key: keyof Pick<ProductRankingRow, 'personal' | 'period' | 'd7' | 'd30' | 'cart' | 'order' | 'cIn' | 'warehouse'>
+  key: StatKey
   label: string
   title: string
   basis?: RankingBasis
 }
 
-const STATS: StatDef[] = [
+/** 윗줄 — 판매량 */
+const SALES_STATS: StatDef[] = [
   { key: 'personal',  label: '개인', title: '개인주문 결제완료·상품준비중 출고 예정 수량', basis: 'personal' },
   { key: 'period',    label: '기간', title: '기간판매량 (판매자배송 + 로켓그로스)',        basis: 'period' },
   { key: 'd7',        label: '7일',  title: '최근 7일 판매량',                             basis: 'd7' },
   { key: 'd30',       label: '30일', title: '최근 30일 판매량',                            basis: 'd30' },
-  { key: 'cart',      label: '🛒',   title: '카트 수량' },
-  { key: 'order',     label: '주문', title: '주문 수량' },
-  { key: 'cIn',       label: 'C.in', title: '쿠팡 입고 예정 수량' },
-  { key: 'warehouse', label: '창고', title: '창고 재고' },
 ]
 
-/** 합계에 넣는 칸 — 확보했거나 확보 중인 수량 (아랫줄 넷) */
-const SUPPLY_KEYS = ['cart', 'order', 'cIn', 'warehouse'] as const
-const SUPPLY_TOTAL_TITLE = '카트 + 주문 + 쿠팡 입고 예정 + 창고 재고'
+/** 아랫줄 — 확보했거나 확보 중인 수량. 이 줄의 칸을 모두 더한 값이 '합계' 다 */
+const SUPPLY_STATS: StatDef[] = [
+  { key: 'cart',      label: '🛒',     title: '카트 수량' },
+  { key: 'order',     label: '주문',   title: '주문 수량' },
+  { key: 'cIn',       label: 'C.in',   title: '쿠팡 입고 예정 수량' },
+  { key: 'cStock',    label: 'C.재고', title: '쿠팡 판매가능 재고 (마지막으로 올린 재고 SKU 엑셀 기준 — 사입관리 C.재고)' },
+  { key: 'warehouse', label: '창고',   title: '창고 재고' },
+]
 
-const STAT_COLUMNS = 4           // 수량 칸 한 줄에 넷 — 판매량 줄 / 수량 줄로 나뉜다
+const SUPPLY_TOTAL_LABEL = SUPPLY_STATS.map((s) => s.label).join('+')
+const SUPPLY_TOTAL_TITLE = '카트 + 주문 + 쿠팡 입고 예정 + 쿠팡 재고 + 창고 재고'
+
+/** 두 줄의 칸 수가 달라(넷 · 다섯) 격자는 두 수의 곱으로 나누고, 칸마다 상대 줄의 칸 수만큼 차지한다 */
+const STAT_GRID_COLUMNS = SALES_STATS.length * SUPPLY_STATS.length
+const STAT_ROWS: { stats: StatDef[]; span: number }[] = [
+  { stats: SALES_STATS, span: SUPPLY_STATS.length },
+  { stats: SUPPLY_STATS, span: SALES_STATS.length },
+]
 const CARDS_PER_ROW = 5           // 한 줄에 카드 다섯 장 (10위까지 두 줄)
 const CARD_MIN_WIDTH = '180px'    // 화면이 좁아도 카드는 이보다 줄지 않는다 — 대신 가로로 스크롤
 const CARD_GAP_PX = 14
@@ -173,7 +189,7 @@ interface CardProps {
 const RankingCard: React.FC<CardProps> = ({ row, basis, imageUrl, rating }) => {
   const basisLabel = RANKING_BASES.find((b) => b.key === basis)?.label ?? ''
   const displayName = row.name || '(상품명 없음)'
-  const supplyTotal = SUPPLY_KEYS.reduce((sum, key) => sum + row[key], 0)
+  const supplyTotal = SUPPLY_STATS.reduce((sum, s) => sum + row[s.key], 0)
 
   const search = purchaseSearchTerm(row)
   const linkState: PurchaseManagementLocationState = { search }
@@ -259,52 +275,57 @@ const RankingCard: React.FC<CardProps> = ({ row, basis, imageUrl, rating }) => {
           </div>
         </div>
 
-        {/* ── 수량 칸 (판매량 넷 / 수량 넷) ── */}
+        {/* ── 수량 칸 (윗줄 판매량 넷 / 아랫줄 수량 다섯) ── */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${STAT_COLUMNS}, 1fr)`,
+            gridTemplateColumns: `repeat(${STAT_GRID_COLUMNS}, 1fr)`,
             borderTop: `1px solid ${theme.colors.border}`,
           }}
         >
-          {STATS.map((s, i) => {
-            const value = row[s.key]
-            const isBasis = s.basis === basis
-            return (
-              <div
-                key={s.key}
-                title={s.title}
-                style={{
-                  padding: '5px 2px',
-                  textAlign: 'center',
-                  borderTop: i >= STAT_COLUMNS ? `1px solid ${theme.colors.borderLight}` : undefined,
-                  backgroundColor: isBasis ? theme.colors.primaryLight : undefined,
-                }}
-              >
+          {STAT_ROWS.map(({ stats, span }, rowIndex) =>
+            stats.map((s) => {
+              const value = row[s.key]
+              const isBasis = s.basis === basis
+              return (
                 <div
+                  key={s.key}
+                  title={s.title}
                   style={{
-                    fontSize: theme.fontSize.xs,
-                    color: isBasis ? theme.colors.primary : theme.colors.textSecondary,
+                    gridColumn: `span ${span}`,
+                    minWidth: 0,
+                    padding: '5px 2px',
+                    textAlign: 'center',
+                    borderTop: rowIndex > 0 ? `1px solid ${theme.colors.borderLight}` : undefined,
+                    backgroundColor: isBasis ? theme.colors.primaryLight : undefined,
                   }}
                 >
-                  {s.label}
+                  <div
+                    style={{
+                      fontSize: theme.fontSize.xs,
+                      whiteSpace: 'nowrap',
+                      color: isBasis ? theme.colors.primary : theme.colors.textSecondary,
+                    }}
+                  >
+                    {s.label}
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '2px',
+                      fontSize: theme.fontSize.base,
+                      fontWeight: isBasis ? 700 : 500,
+                      fontVariantNumeric: 'tabular-nums',
+                      color: valueColor(value, isBasis),
+                    }}
+                  >
+                    {formatValue(value)}
+                  </div>
                 </div>
-                <div
-                  style={{
-                    marginTop: '2px',
-                    fontSize: theme.fontSize.base,
-                    fontWeight: isBasis ? 700 : 500,
-                    fontVariantNumeric: 'tabular-nums',
-                    color: valueColor(value, isBasis),
-                  }}
-                >
-                  {formatValue(value)}
-                </div>
-              </div>
-            )
-          })}
+              )
+            }),
+          )}
 
-          {/* ── 합계: 아랫줄 넷(🛒 · 주문 · C.in · 창고)을 더한 값 ── */}
+          {/* ── 합계: 아랫줄 다섯(🛒 · 주문 · C.in · C.재고 · 창고)을 더한 값 ── */}
           <div
             title={SUPPLY_TOTAL_TITLE}
             style={{
@@ -312,15 +333,27 @@ const RankingCard: React.FC<CardProps> = ({ row, basis, imageUrl, rating }) => {
               display: 'flex',
               alignItems: 'baseline',
               justifyContent: 'space-between',
+              gap: '6px',
               padding: '6px 6px 0',
               borderTop: `1px solid ${theme.colors.border}`,
             }}
           >
-            <span style={{ fontSize: theme.fontSize.xs, color: theme.colors.textSecondary }}>
-              합계 <span style={{ color: theme.colors.textMuted }}>🛒+주문+C.in+창고</span>
+            {/* 칸이 늘어 풀이가 길다 — 좁은 카드에서는 풀이만 '…' 로 줄이고 값은 줄이지 않는다 (전체는 title) */}
+            <span
+              style={{
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                fontSize: theme.fontSize.xs,
+                color: theme.colors.textSecondary,
+              }}
+            >
+              합계 <span style={{ color: theme.colors.textMuted }}>{SUPPLY_TOTAL_LABEL}</span>
             </span>
             <span
               style={{
+                flexShrink: 0,
                 fontSize: theme.fontSize.lg,
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',

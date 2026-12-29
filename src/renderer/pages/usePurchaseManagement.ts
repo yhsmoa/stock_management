@@ -107,6 +107,9 @@ export const INPUT_RESET_OPTIONS: { scope: InputResetScope; label: string }[] = 
 
 const EDITABLE_FIELDS: EditableField[] = ['input', 'in_qty', 'out_qty']
 
+/** [엑셀] 의 반출 수량 열 이름 — 화면의 열 이름과 같게 */
+const OUT_QTY_LABEL = INPUT_RESET_OPTIONS.find((o) => o.scope === 'out_qty')!.label
+
 // ── [기타] 필터 키 — 비고 종류별 (그 비고가 있는 행) ─────────────
 export type NoteFilterKey = `note:${PurchaseNoteKind}`
 export const noteFilterKeyOf = (kind: PurchaseNoteKind): NoteFilterKey => `note:${kind}`
@@ -1670,9 +1673,12 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
   }
 
   // ══════════════════════════════════════════════════════════════
-  // [엑셀] — 지정 양식(A~J)으로 xlsx 다운로드
+  // [엑셀] — 지정 양식(A~J) + 반출 수량 · 비고 3종(K~N)으로 xlsx 다운로드
   //   A 등록상품id / B 옵션id / C 노출ID / D barcode / E 일반옵션id
   //   F 크기(빈칸) / G 무게(빈칸) / H 쿠팡사이즈 / I 등록상품명 / J 옵션명
+  //   K 반출 / L 주문요청 / M 사입요청 / N 출고요청 (2026-12-29 — 반출 입력한 행을 받을 때
+  //     출고요청 메모까지 보이게. A~J 는 자리로 읽는 곳이 있을 수 있어 뒤에만 붙인다)
+  //   - 반출 수량은 화면에 보이는 값 (저장 전 편집값 포함), 비고 열 이름은 PURCHASE_NOTES
   //   - 대상: 체크된 행 있으면 그 행, 없으면 현재 필터된 전체
   // ══════════════════════════════════════════════════════════════
 
@@ -1727,6 +1733,7 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
       const HEADERS = [
         '등록상품id', '옵션id', '노출ID', 'barcode', '일반옵션id',
         '크기', '무게', '쿠팡사이즈', '등록상품명', '옵션명',
+        OUT_QTY_LABEL, ...PURCHASE_NOTES.map((def) => def.label),
       ]
       const rows = targets.map((r) => {
         const bc = r.barcode ?? ''
@@ -1742,6 +1749,8 @@ else{console.log('[조회수] 완료! 총 '+results.length+'건 CSV 저장됨');
           oid ? (sizeMap.get(oid) ?? '') : '',       // H 쿠팡사이즈
           r.seller_product_name ?? '',               // I 등록상품명
           r.option_name ?? '',                       // J 옵션명
+          r.out_qty ?? '',                           // K 반출 (없으면 빈칸)
+          ...PURCHASE_NOTES.map((def) => noteTextOf(r, def.kind) ?? ''),   // L~N 주문요청 · 사입요청 · 출고요청
         ]
       })
 

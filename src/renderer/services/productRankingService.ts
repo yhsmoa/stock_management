@@ -53,6 +53,8 @@ interface RankingItemRow {
 /** 랭킹에 필요한 si_rg_item_data 열만 (옵션 ID 기준) */
 interface RankingItemData {
   pendingInbounds: number
+  /** 쿠팡 판매가능 재고 — 사입관리 'C.재고' 열과 같은 값 (재고 SKU 엑셀 기준) */
+  orderableQty: number
   sales7d: number
   sales30d: number
 }
@@ -60,7 +62,7 @@ interface RankingItemData {
 /** 집계 원천 — 한 번 받아 두고 기준만 바꿔 다시 순위를 매긴다 */
 export interface ProductRankingSource {
   items: RankingItemRow[]
-  itemDataMap: Map<string, RankingItemData>      // option_id → 판매량·입고예정
+  itemDataMap: Map<string, RankingItemData>      // option_id → 판매량·입고예정·쿠팡 재고
   periodSalesMap: Map<string, PeriodSalesAgg>    // vendor_item_id → 기간판매량
   personalQtyMap: Map<string, number>            // barcode → 개인주문 출고 예정 수량
   warehouseQtyMap: Map<string, number>           // barcode → 창고 재고 합
@@ -79,6 +81,7 @@ export interface ProductRankingRow {
   cart: number       // 🛒
   order: number      // 주문
   cIn: number        // C.in
+  cStock: number     // C.재고 (쿠팡 판매가능 재고)
   warehouse: number  // 창고
 }
 
@@ -104,13 +107,13 @@ async function fetchRankingItems(userId: string): Promise<RankingItemRow[]> {
   return rows
 }
 
-// ── si_rg_item_data — 옵션 ID → 판매량·입고예정 ─────────────────────
+// ── si_rg_item_data — 옵션 ID → 판매량·입고예정·쿠팡 재고 ───────────
 async function fetchRankingItemData(userId: string): Promise<Map<string, RankingItemData>> {
   const map = new Map<string, RankingItemData>()
   for (let from = 0; ; from += BATCH_SIZE) {
     const { data, error } = await supabase
       .from('si_rg_item_data')
-      .select('id, option_id, pending_inbounds, recent_sales_qty_7d, recent_sales_qty_30d')
+      .select('id, option_id, pending_inbounds, orderable_qty, recent_sales_qty_7d, recent_sales_qty_30d')
       .eq('user_id', userId)
       .order('id')
       .range(from, from + BATCH_SIZE - 1)
@@ -121,6 +124,7 @@ async function fetchRankingItemData(userId: string): Promise<Map<string, Ranking
       // 사입관리의 itemDataMap 과 같은 규칙 — 같은 옵션 ID 가 여러 번 나오면 뒤의 것이 남는다
       map.set(String(d.option_id), {
         pendingInbounds: d.pending_inbounds ?? 0,
+        orderableQty: d.orderable_qty ?? 0,
         sales7d: d.recent_sales_qty_7d ?? 0,
         sales30d: d.recent_sales_qty_30d ?? 0,
       })
@@ -389,7 +393,7 @@ interface ProductAcc extends Omit<ProductRankingRow, 'rank'> {
 /**
  * 상품(seller_product_id) 단위로 합쳐 기준 값 내림차순 상위 `limit` 개를 돌려준다.
  *   · 개인·창고는 **바코드 기준** 값이라, 한 상품 안에서 같은 바코드가 두 옵션에 걸려 있으면 한 번만 더한다
- *   · 기간·7일·30일·C.in 은 **옵션 ID 기준** — 같은 이유로 옵션 ID 당 한 번만
+ *   · 기간·7일·30일·C.in·C.재고 는 **옵션 ID 기준** — 같은 이유로 옵션 ID 당 한 번만
  *   · 🛒·주문은 행(si_rg_items)에 저장된 값이라 행마다 더한다
  *   · seller_product_id 가 없는 행은 상품으로 묶을 수 없어 행 하나를 상품 하나로 친다
  *   · 동점이면 상품명(한글 오름차순) — 사입관리 정렬과 같은 2차 기준
@@ -411,7 +415,7 @@ export function buildProductRanking(
         productId: item.seller_product_id ?? '',
         name: '',
         optionCount: 0,
-        personal: 0, period: 0, d7: 0, d30: 0, cart: 0, order: 0, cIn: 0, warehouse: 0,
+        personal: 0, period: 0, d7: 0, d30: 0, cart: 0, order: 0, cIn: 0, cStock: 0, warehouse: 0,
         seenBarcodes: new Set(),
         seenVendorItems: new Set(),
       }
@@ -440,6 +444,7 @@ export function buildProductRanking(
         acc.d7 += data.sales7d
         acc.d30 += data.sales30d
         acc.cIn += data.pendingInbounds
+        acc.cStock += data.orderableQty
       }
     }
   }

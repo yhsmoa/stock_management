@@ -14,8 +14,11 @@ import { RANKING_BASES, type ProductRankings, type ProductRating } from './produ
 // 타입 · 상수
 // ══════════════════════════════════════════════════════════════════
 
-/** 보관 모양이 바뀌면 끝의 버전을 올린다 — 예전 보관본은 자동으로 무시된다 */
-const CACHE_STORAGE_KEY = 'home_ranking_cache_v1'
+/**
+ * 보관 모양이 바뀌면 끝의 버전을 올린다 — 예전 보관본은 자동으로 무시된다
+ *   v2 (2026-12-29): 순위 줄에 C.재고(cStock) 추가
+ */
+const CACHE_STORAGE_KEY = 'home_ranking_cache_v2'
 
 /** 보관본 유효 시간 — 하루 */
 const RANKING_CACHE_TTL_MS = 24 * 60 * 60 * 1000

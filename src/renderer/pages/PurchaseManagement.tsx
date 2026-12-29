@@ -802,7 +802,7 @@ const PurchaseManagement: React.FC = () => {
             className="purchase-btn"
             onClick={handleExcelExport}
             disabled={exporting}
-            title="지정 양식(등록상품id·옵션id·노출ID·barcode·일반옵션id·쿠팡사이즈·상품명·옵션명)으로 엑셀 다운로드"
+            title="지정 양식(등록상품id·옵션id·노출ID·barcode·일반옵션id·쿠팡사이즈·상품명·옵션명) + 반출 수량 · 주문요청 · 사입요청 · 출고요청으로 엑셀 다운로드"
           >
             {exporting ? '생성 중...' : '엑셀'}
           </button>
