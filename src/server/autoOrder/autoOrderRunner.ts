@@ -8,6 +8,7 @@
        ⑤ 미주문 고르기       상품준비중의 미주문 줄 − 창고 재고
        ⑥ 장바구니 만들기     주문 DB 에 '<날짜> 개인주문 자동' 카트
        ⑦ Purchase Agent 처리 불러오기 → 정상 줄은 그 카트에 · 나머지는 확인 필요 카트 (둘 다 장바구니에 남는다)
+                             방금 만든 카트뿐 아니라 지난 실행에서 넘기지 못한 카트도 같이 넘긴다
    - 규칙의 본체는 src/shared/* (화면과 공용). 이 파일은 순서 · 멈출 조건 · 기록만 맡는다.
    - 사람이 없으므로 화면이 묻던 것은 이렇게 한다:
        · "삭제 대상이 많습니다. 그래도 저장할까요?"  → 저장하지 않고 그 회차를 멈춘다
@@ -26,6 +27,7 @@ import {
   personalCartItemOf,
   pickComposition,
   planAutoOrder,
+  type AutoOrderHandoffResult,
   type AutoOrderResult,
   type AutoOrderRunStatus,
 } from '../../shared/autoOrderRules'
@@ -35,7 +37,11 @@ import {
   matchBarcodes,
   saveBarcodesWith,
 } from '../../shared/barcodeMatchingCore'
-import { fetchFulfillmentDataWith, fetchOrderCartKeysWith } from '../../shared/orderFulfillmentCore'
+import {
+  PENDING_CART_STATUSES,
+  fetchFulfillmentDataWith,
+  fetchOrderCartQtyWith,
+} from '../../shared/orderFulfillmentCore'
 import {
   ORDER_STATUS,
   acknowledgeOrdersWith,
@@ -53,19 +59,18 @@ import {
   fetchAvailableStockByBarcode,
   fetchCartNamesStartingWith,
   fetchLabelInfo,
+  fetchPendingAutoCarts,
   fetchUser,
   insertCartItems,
   removeAutoCart,
   touchRun,
   updateRun,
 } from './autoOrderStore'
-import { handoffAutoCart, type PurchaseAgentConfig } from './purchaseAgentClient'
+import { handoffAutoCart, type HandoffOutcome, type PurchaseAgentConfig } from './purchaseAgentClient'
 
 // ── 상수 ──────────────────────────────────────────────────────────
 /** 실행 중 표시(heartbeat) 갱신 간격 */
 const HEARTBEAT_MS = 30_000
-/** 중복 검사에 쓰는 카트 상태 — 장바구니(NEW) · 주문대기(ORDER). 화면의 전송 전 중복 검사와 같다 */
-const PENDING_CART_STATUSES = ['NEW', 'ORDER']
 /** 카트 이름이 겹쳤을 때 다시 고르는 횟수 */
 const CART_NAME_RETRIES = 3
 /** 알림 문구에 싣는 사유 줄 수 */
@@ -238,9 +243,10 @@ export async function runAutoOrder(ctx: AutoOrderContext, runId: string, userId:
     // ── ⑤ 미주문 고르기 (− 창고 재고) ────────────────────────────
     await enter(AUTO_ORDER_STEPS.SELECT)
     const orderIds = Array.from(new Set(orders.map((r) => r.order_id).filter(Boolean)))
-    const [fulfillment, cartKeys, stockByBarcode] = await Promise.all([
+    const [fulfillment, cartQtyMap, stockByBarcode] = await Promise.all([
       fetchFulfillmentDataWith(orderDb, orderIds, orderUserId),
-      fetchOrderCartKeysWith(orderDb, orderIds, orderUserId, PENDING_CART_STATUSES),
+      // 카트에 담긴 줄은 수량까지 읽는다 — "재고 1 + 카트 2" 줄이 재고 1개를 계속 쥐고 있게
+      fetchOrderCartQtyWith(orderDb, orderIds, orderUserId, PENDING_CART_STATUSES),
       fetchAvailableStockByBarcode(db, userId),
     ])
     const plan = planAutoOrder({
@@ -249,7 +255,8 @@ export async function runAutoOrder(ctx: AutoOrderContext, runId: string, userId:
         aggMap: fulfillment.aggMap,
         itemAggMap: fulfillment.itemAggMap,
         orderItemsMap: fulfillment.orderItemsMap,
-        cartKeys,
+        cartKeys: new Set(cartQtyMap.keys()),
+        cartQtyMap,
       },
       stockByBarcode,
     })
@@ -260,7 +267,53 @@ export async function runAutoOrder(ctx: AutoOrderContext, runId: string, userId:
     result.cartQty = plan.lines.reduce((sum, line) => sum + line.orderQty, 0)
     result.noBarcodeLines = plan.noBarcodeLines
 
-    if (plan.lines.length === 0) {
+    // ── ⑥ 장바구니 만들기 (보낼 줄이 있을 때만) ─────────────────────
+    if (plan.lines.length > 0) {
+      await enter(AUTO_ORDER_STEPS.CART)
+      const labelInfo = await fetchLabelInfo(
+        db,
+        userId,
+        plan.lines.map((line) => line.row.barcode ?? ''),
+        plan.lines.map((line) => line.row.vendor_item_id ?? ''),
+      )
+      cart = await createCartWithFreeName(orderDb, orderUserId)
+      const createdCart = cart
+      try {
+        await insertCartItems(orderDb, plan.lines.map((line, index) => {
+          const barcode = (line.row.barcode ?? '').trim()
+          const manual = barcode ? labelInfo.manualByBarcode.get(barcode) : undefined
+          return personalCartItemOf({
+            row: line.row,
+            orderQty: line.orderQty,
+            orderUserId,
+            cartId: createdCart.id,
+            cartName: createdCart.name,
+            cartSeq: index + 1,
+            composition: pickComposition(manual?.composition, labelInfo.coupangByOptionId.get(line.row.vendor_item_id ?? '')),
+            recommendedAge: (manual?.recommended_age ?? '').trim() || null,
+          })
+        }))
+      } catch (err: any) {
+        // 줄을 다 넣지 못했다 — 반쯤 찬 카트를 남기지 않는다
+        cart = null
+        try {
+          await removeAutoCart(orderDb, orderUserId, createdCart.id)
+        } catch (cleanupErr: any) {
+          throw new AutoOrderStop(
+            `${err?.message ?? '카트 줄 저장 실패'} — 만들다 만 카트 "${createdCart.name}" 를 지우지 못했습니다(${cleanupErr?.message}). `
+            + 'Purchase Agent 장바구니에서 이 카트를 지워 주세요.',
+          )
+        }
+        throw err
+      }
+      await updateRun(db, runId, { cart_id: cart.id, cart_name: cart.name })
+    }
+
+    // ── ⑦ Purchase Agent 처리 — 이 계정의 '처리 전' 자동 카트 전부 ─────
+    //   방금 만든 카트 + 지난 실행에서 넘기지 못한 카트(Purchase Agent 가 꺼져 있었거나, 카트를 만든 직후
+    //   서버가 다시 시작됨). 같은 카트를 다시 넘겨도 안전하다 — Purchase Agent 는 '처리 전' 인 카트만 잡는다.
+    const pendingCarts = await fetchPendingAutoCarts(orderDb, orderUserId)
+    if (pendingCarts.length === 0) {
       const message = plan.unorderedLines === 0
         ? '보낼 미주문 상품이 없습니다.'
         : `미주문 ${plan.unorderedLines}줄이 모두 창고 재고로 채워져 주문하지 않았습니다.`
@@ -268,63 +321,40 @@ export async function runAutoOrder(ctx: AutoOrderContext, runId: string, userId:
       return
     }
 
-    // ── ⑥ 장바구니 만들기 ───────────────────────────────────────
-    await enter(AUTO_ORDER_STEPS.CART)
-    const labelInfo = await fetchLabelInfo(
-      db,
-      userId,
-      plan.lines.map((line) => line.row.barcode ?? ''),
-      plan.lines.map((line) => line.row.vendor_item_id ?? ''),
-    )
-    cart = await createCartWithFreeName(orderDb, orderUserId)
-    const createdCart = cart
-    try {
-      await insertCartItems(orderDb, plan.lines.map((line, index) => {
-        const barcode = (line.row.barcode ?? '').trim()
-        const manual = barcode ? labelInfo.manualByBarcode.get(barcode) : undefined
-        return personalCartItemOf({
-          row: line.row,
-          orderQty: line.orderQty,
-          orderUserId,
-          cartId: createdCart.id,
-          cartName: createdCart.name,
-          cartSeq: index + 1,
-          composition: pickComposition(manual?.composition, labelInfo.coupangByOptionId.get(line.row.vendor_item_id ?? '')),
-          recommendedAge: (manual?.recommended_age ?? '').trim() || null,
-        })
-      }))
-    } catch (err: any) {
-      // 줄을 다 넣지 못했다 — 반쯤 찬 카트를 남기지 않는다
-      cart = null
-      try {
-        await removeAutoCart(orderDb, orderUserId, createdCart.id)
-      } catch (cleanupErr: any) {
-        throw new AutoOrderStop(
-          `${err?.message ?? '카트 줄 저장 실패'} — 만들다 만 카트 "${createdCart.name}" 를 지우지 못했습니다(${cleanupErr?.message}). `
-          + 'Purchase Agent 장바구니에서 이 카트를 지워 주세요.',
-        )
-      }
-      throw err
-    }
-
-    // ── ⑦ Purchase Agent 처리 ──────────────────────────────────
     await enter(AUTO_ORDER_STEPS.HANDOFF)
-    await updateRun(db, runId, { cart_id: cart.id, cart_name: cart.name })
-    const handoff = await handoffAutoCart(ctx.purchaseAgent, { orderUserId, cartId: cart.id })
+    const outcomes: Array<{ cartId: string; outcome: HandoffOutcome }> = []
+    for (const pending of pendingCarts) {
+      outcomes.push({
+        cartId: pending.id,
+        outcome: await handoffAutoCart(ctx.purchaseAgent, { orderUserId, cartId: pending.id }),
+      })
+    }
+    const handoff = summarizeHandoff(outcomes.map((o) => o.outcome))
     result.handoff = handoff
     // 넘기지 못했으면(SKIPPED · FAILED) 사유를 알린다
     if (handoff.message) warnings.push(handoff.message)
 
+    // 실행 기록의 카트 이름 — 전부 확인 필요면 Purchase Agent 가 카트 이름을 '… 확인필요' 로 바꾼다
+    if (cart) {
+      const own = outcomes.find((o) => o.cartId === cart?.id)?.outcome
+      if (own?.status === 'DONE') cart = { id: cart.id, name: own.normalCartName ?? own.reviewCartName ?? cart.name }
+    }
+
     //   세트 상품은 불러오기에서 구성품 줄이 늘어난다 — 정상 + 확인 필요 줄 수가 보낸 줄 수보다 많을 수 있다
     //   두 카트 모두 장바구니에 남는다 ([주문] 은 사람이 Purchase Agent 에서 누른다)
+    const olderCarts = pendingCarts.length - (cart ? 1 : 0)
+    const sent = plan.lines.length > 0
+      ? `${plan.lines.length}줄을 장바구니에 담았습니다`
+      : '새로 보낼 미주문 상품은 없습니다'
+    const older = olderCarts > 0 ? ` · 지난 실행에서 넘기지 못한 카트 ${olderCarts}개를 같이 넘겼습니다` : ''
     const reviewLines = handoff.reviewLines ?? 0
-    const summary = handoff.status === 'DONE'
-      ? `${plan.lines.length}줄을 장바구니에 담았습니다 — 정상 ${handoff.normalLines ?? 0}줄`
+    const split = handoff.status === 'DONE'
+      ? ` — 정상 ${handoff.normalLines ?? 0}줄`
         + (handoff.normalCartName ? ` ("${handoff.normalCartName}")` : '')
         + (reviewLines > 0 ? ` · 확인 필요 ${reviewLines}줄 ("${handoff.reviewCartName ?? ''}")` : '')
         + (reviewLines > 0 && handoff.reviewReasons ? `\n확인 필요 사유: ${handoff.reviewReasons}` : '')
-      : `${plan.lines.length}줄을 "${cart.name}" 카트에 담았습니다.`
-    await finish(statusOf(warnings, handoff.status), messageOf(summary, warnings))
+      : ''
+    await finish(statusOf(warnings, handoff.status), messageOf(`${sent}${older}${split}`, warnings))
   } catch (err: any) {
     const reason = err instanceof AutoOrderStop ? err.message : `오류: ${err?.message ?? '알 수 없는 오류'}`
     if (!(err instanceof AutoOrderStop)) log.error('[auto-order] 실행 실패:', err)
@@ -357,6 +387,38 @@ async function createCartWithFreeName(
     }
   }
   throw new AutoOrderStop('카트 이름이 계속 겹쳐 카트를 만들지 못했습니다.')
+}
+
+/**
+ * 카트별 처리 결과 → 실행 기록에 남길 하나의 결과.
+ *   · 상태: 전부 끝났으면 DONE, 하나라도 실패면 FAILED, 그 밖(연결 설정 없음)은 SKIPPED
+ *   · 줄 수는 더하고, 카트 이름은 ' · ' 로 잇고, 확인 필요 사유는 사유별로 합쳐 많은 것부터
+ */
+function summarizeHandoff(outcomes: HandoffOutcome[]): AutoOrderHandoffResult {
+  const names = (pick: (o: HandoffOutcome) => string | null) =>
+    outcomes.map(pick).filter((name): name is string => Boolean(name)).join(' · ') || null
+  const reasonCounts = new Map<string, number>()
+  for (const outcome of outcomes) {
+    for (const [reason, count] of Object.entries(outcome.reasonCounts)) {
+      reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + count)
+    }
+  }
+  const messages = Array.from(new Set(outcomes.map((o) => o.message).filter((m): m is string => Boolean(m))))
+  const status = outcomes.every((o) => o.status === 'DONE')
+    ? 'DONE'
+    : outcomes.some((o) => o.status === 'FAILED') ? 'FAILED' : 'SKIPPED'
+  return {
+    status,
+    normalCartName: names((o) => o.normalCartName),
+    normalLines: outcomes.reduce((sum, o) => sum + o.normalLines, 0),
+    reviewCartName: names((o) => o.reviewCartName),
+    reviewLines: outcomes.reduce((sum, o) => sum + o.reviewLines, 0),
+    reviewReasons: Array.from(reasonCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([reason, count]) => `${reason} ${count}`)
+      .join(' · ') || undefined,
+    message: messages.join(' / ') || undefined,
+  }
 }
 
 /** 알릴 것이 있으면 result 에 싣는다 */

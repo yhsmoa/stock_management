@@ -14,9 +14,11 @@ import {
   AUTO_ORDER_RUN_STATUS,
   RUN_STALE_MS,
   type AutoOrderResult,
+  SLOT_MAX_ATTEMPTS,
   type AutoOrderRunStatus,
   type AutoOrderSchedule,
   type AutoOrderStartedBy,
+  type SlotAttempt,
 } from '../../shared/autoOrderRules'
 
 // ── 상수 ──────────────────────────────────────────────────────────
@@ -109,13 +111,41 @@ export async function fetchEnabledSettings(db: SupabaseClient): Promise<AutoOrde
   return all
 }
 
+/**
+ * 한 계정의 지금 설정 (없으면 null).
+ * 여러 계정을 차례로 돌리는 동안 뒤 계정의 설정이 바뀔 수 있어, 그 계정을 시작하기 직전에 다시 읽는다
+ * (앞 계정이 도는 사이에 끈 계정이 그대로 실행되지 않게).
+ */
+export async function fetchSetting(db: SupabaseClient, userId: string): Promise<AutoOrderSettingRow | null> {
+  const { data, error } = await db
+    .from(SETTINGS)
+    .select('user_id, enabled, weekdays, run_time, updated_at')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) throw new Error(`자동 주문 설정 조회 실패: ${error.message}`)
+  return (data as AutoOrderSettingRow | null) ?? null
+}
+
 // ══════════════════════════════════════════════════════════════════
 // 실행 기록
 // ══════════════════════════════════════════════════════════════════
 
+/** 한 실행 칸의 지난 실행들 — 다시 돌려도 되는지(canStartSlot) 판정에 쓴다 */
+export async function fetchSlotAttempts(db: SupabaseClient, userId: string, slot: Date): Promise<SlotAttempt[]> {
+  const { data, error } = await db
+    .from(RUNS)
+    .select('status, finished_at')
+    .eq('user_id', userId)
+    .eq('scheduled_for', slot.toISOString())
+    .order('started_at', { ascending: true })
+    .limit(SLOT_MAX_ATTEMPTS + 1)
+  if (error) throw new Error(`실행 기록 조회 실패: ${error.message}`)
+  return (data ?? []) as SlotAttempt[]
+}
+
 /**
  * 실행 기록을 만들고 id 를 돌려준다. 만들 수 없으면 null:
- *   · 같은 실행 칸을 이미 돌렸다 (user_id + scheduled_for 유일)
+ *   · 같은 실행 칸에 실패가 아닌 실행이 이미 있다 (user_id + scheduled_for 유일 — 실패한 행은 세지 않는다)
  *   · 이 계정이 지금 실행 중이다 (계정당 RUNNING 1행)
  * 둘 다 DB 의 유일 조건이 가른다 — 서버가 두 대여도, 다시 시작돼도 겹치지 않는다.
  */
@@ -353,6 +383,35 @@ export async function fetchCartNamesStartingWith(
     if (rows.length < PAGE_SIZE) break
   }
   return names
+}
+
+/**
+ * 이 계정의 '처리 전' 자동 카트 (만든 순서) — Purchase Agent 로 넘길 대상.
+ *   재고관리가 만들었고(is_auto) 아직 장바구니에 있으며(NEW) Purchase Agent 가 잡지 않은(PENDING) 카트.
+ *   방금 만든 카트와, 지난 실행에서 넘기지 못한 카트가 같이 나온다.
+ */
+export async function fetchPendingAutoCarts(
+  orderDb: SupabaseClient,
+  orderUserId: string,
+): Promise<Array<{ id: string; cart_name: string }>> {
+  const carts: Array<{ id: string; cart_name: string }> = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await orderDb
+      .from(CARTS)
+      .select('id, cart_name')
+      .eq('user_id', orderUserId)
+      .eq('is_auto', true)
+      .eq('status', CART_STATUS_NEW)
+      .eq('auto_state', AUTO_CART_STATE.PENDING)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+    if (error) throw new Error(`처리 전 자동 카트 조회 실패: ${error.message}`)
+    const rows = (data ?? []) as Array<{ id: string; cart_name: string }>
+    carts.push(...rows)
+    if (rows.length < PAGE_SIZE) break
+  }
+  return carts
 }
 
 /** 이름이 이미 있어서 카트를 만들지 못함 — 다른 이름으로 다시 고른다 */

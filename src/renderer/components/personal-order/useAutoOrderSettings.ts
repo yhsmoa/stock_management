@@ -2,7 +2,8 @@
    개인주문 [장바구니] › [자동 설정] — 창의 상태 · 동작
    - 설정(켜기 · 요일 · 시각) 읽기 · 저장, 최근 실행 기록, [지금 실행]
    - 실행은 서버가 한다. 이 훅은 설정을 적고 결과를 읽어 보여 줄 뿐이다 (services/autoOrderService.ts).
-   - 실행 중인 기록이 있으면 창이 열려 있는 동안 5초마다 다시 읽는다.
+   - 실행 중인 기록이 있으면 끝날 때까지 5초마다 다시 읽는다 (창을 닫아도 — 끝난 것을 알아야 하므로).
+   - 실행이 끝나면 onRunFinished 를 부른다 — 서버가 주문 상태 · 바코드를 바꿨으니 개인주문 표를 다시 읽게 한다.
    - 조회 결과는 요청 번호로만 반영한다 — 창을 닫았다 다시 열어도 늦게 온 답이 덮지 않는다.
    ================================================================ */
 
@@ -66,7 +67,11 @@ export interface AutoOrderSettingsState {
   reload: () => void
 }
 
-export function useAutoOrderSettings(getUserId: () => string): AutoOrderSettingsState {
+export function useAutoOrderSettings(
+  getUserId: () => string,
+  /** 실행 중이던 자동 주문이 끝났을 때 (성공 · 실패 모두) — 화면 자료를 다시 읽는 데 쓴다 */
+  onRunFinished?: () => void,
+): AutoOrderSettingsState {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -179,12 +184,19 @@ export function useAutoOrderSettings(getUserId: () => string): AutoOrderSettings
     [saved, nowMs],
   )
 
-  // ── 실행 중이면 5초마다 실행 기록 다시 읽기 ────────────────────
+  // ── 실행 중이면 5초마다 실행 기록 다시 읽기 (창을 닫아도 끝날 때까지) ──
   useEffect(() => {
-    if (!open || !running) return
+    if (!running) return
     const timer = setInterval(() => { void refreshRuns() }, RUN_POLL_MS)
     return () => clearInterval(timer)
-  }, [open, running, refreshRuns])
+  }, [running, refreshRuns])
+
+  // ── 실행 중 → 끝남 으로 바뀌면 알린다 (표를 DB 값으로 다시 읽게) ──
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !running) onRunFinished?.()
+    wasRunning.current = running
+  }, [running, onRunFinished])
 
   // ── 저장 ─────────────────────────────────────────────────────
   const save = useCallback(async () => {

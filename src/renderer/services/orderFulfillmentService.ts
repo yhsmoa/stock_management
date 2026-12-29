@@ -13,6 +13,7 @@ import {
   batchInWith,
   fetchFulfillmentDataWith,
   fetchOrderCartKeysWith,
+  fetchOrderCartQtyWith,
   type FulfillmentAgg,
   type OrderItemDetail,
 } from '../../shared/orderFulfillmentCore'
@@ -23,6 +24,7 @@ export {
   makeFulfillmentKey,
   deriveFulfillmentStatus,
   deriveFulfillmentState,
+  PENDING_CART_STATUSES,
 } from '../../shared/orderFulfillmentCore'
 export type {
   FulfillmentAgg,
@@ -85,10 +87,23 @@ export async function fetchFulfillmentData(
 export async function fetchOrderCartKeys(
   orderIds: string[],
   orderUserId: string,
-  statuses: string[] = ['ORDER'],
+  statuses: readonly string[] = ['ORDER'],
 ): Promise<Set<string>> {
   if (!isOrderSupabaseConfigured) return new Set<string>()
   return fetchOrderCartKeysWith(orderSupabase, orderIds, orderUserId, statuses)
+}
+
+/**
+ * 지정한 상태의 카트에 담긴 개인주문 행 — 복합 키 → 담긴 수량 (세트는 대표행 수량만)
+ * (본체 fetchOrderCartQtyWith — 주문 DB 가 꺼져 있으면 빈 Map)
+ */
+export async function fetchOrderCartQty(
+  orderIds: string[],
+  orderUserId: string,
+  statuses: readonly string[] = ['ORDER'],
+): Promise<Map<string, number>> {
+  if (!isOrderSupabaseConfigured) return new Map<string, number>()
+  return fetchOrderCartQtyWith(orderSupabase, orderIds, orderUserId, statuses)
 }
 
 // ══════════════════════════════════════════════════════════════════

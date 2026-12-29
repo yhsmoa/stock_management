@@ -29,6 +29,8 @@ import {
 import {
   fetchFulfillmentData,
   fetchOrderCartKeys,
+  fetchOrderCartQty,
+  PENDING_CART_STATUSES,
   fetchCancelMetaForItems,
   fetchShipmentsWithin,
   fetchShipmentDetails,
@@ -355,8 +357,13 @@ export function usePersonalOrder() {
   const [itemAggMap, setItemAggMap] = useState<Map<string, FulfillmentAgg>>(new Map())
   const [orderItemsMap, setOrderItemsMap] = useState<Map<string, OrderItemDetail[]>>(new Map())
   const [reorderCountMap, setReorderCountMap] = useState<Map<string, number>>(new Map())
-  // ORDER 카트 매칭 키 집합 (복합 키: order_id|vendor_item_id) — '카트(🛒)' 판정용
-  const [cartKeySet, setCartKeySet] = useState<Set<string>>(new Set())
+  // 카트에 담긴 줄 (복합 키: order_id|vendor_item_id → 담긴 수량) — '카트(🛒)' 판정 · 출고준비 재고 배정용
+  //   장바구니(NEW) · 주문대기(ORDER) 카트를 모두 본다 (PENDING_CART_STATUSES — 서버 자동 주문과 같은 기준).
+  //   자동 주문이 만든 카트는 [주문] 을 누를 때까지 장바구니에 있어서, 주문대기만 보면 방금 담긴 줄이
+  //   '미주문' 으로 보인다. 수량까지 읽는 이유: 자동 주문은 재고만큼 빼고 담으므로(재고 1 + 카트 2)
+  //   모자란 만큼은 [출고준비] '재고 — 미주문건만' 이 재고에서 배정해야 한다.
+  const [cartQtyMap, setCartQtyMap] = useState<Map<string, number>>(new Map())
+  const cartKeySet = useMemo(() => new Set(cartQtyMap.keys()), [cartQtyMap])
   // 위 fulfillment 값을 지금 주문 목록 기준으로 다 받았는가 — 조회 중 · 실패면 false.
   //   false 면 모든 줄이 '미주문'으로 보이므로 [출고준비] '재고 — 미주문건만' 을 막는다
   const [fulfillmentReady, setFulfillmentReady] = useState(false)
@@ -437,9 +444,9 @@ export function usePersonalOrder() {
   const getRowStatus = useCallback(
     (row: PersonalOrderRow): StatusType =>
       deriveFulfillmentStatus(row.order_id, row.vendor_item_id, row.shipping_count ?? 0, {
-        aggMap, itemAggMap, orderItemsMap, cartKeys: cartKeySet,
+        aggMap, itemAggMap, orderItemsMap, cartKeys: cartKeySet, cartQtyMap,
       }),
-    [aggMap, itemAggMap, orderItemsMap, cartKeySet],
+    [aggMap, itemAggMap, orderItemsMap, cartKeySet, cartQtyMap],
   )
 
   // ── fulfillment 데이터 로드 ─────────────────────────────────────
@@ -450,7 +457,7 @@ export function usePersonalOrder() {
       setItemAggMap(new Map())
       setOrderItemsMap(new Map())
       setReorderCountMap(new Map())
-      setCartKeySet(new Set())
+      setCartQtyMap(new Map())
       setFulfillmentReady(true)    // 주문 계정이 없거나 주문이 없음 — 비어 있는 것이 맞는 값
       return
     }
@@ -458,51 +465,57 @@ export function usePersonalOrder() {
     setFulfillmentReady(false)
     try {
       const orderIds = Array.from(new Set(orderRows.map((r) => r.order_id).filter(Boolean)))
-      // fulfillment 집계 + ORDER 카트 매칭 키 병렬 조회
-      const [result, cartKeys] = await Promise.all([
+      // fulfillment 집계 + 카트(장바구니 · 주문대기)에 담긴 줄 병렬 조회
+      const [result, cartQty] = await Promise.all([
         fetchFulfillmentData(orderIds, orderUserId),
-        fetchOrderCartKeys(orderIds, orderUserId),
+        fetchOrderCartQty(orderIds, orderUserId, PENDING_CART_STATUSES),
       ])
       setAggMap(result.aggMap)
       setItemAggMap(result.itemAggMap)
       setOrderItemsMap(result.orderItemsMap)
       setReorderCountMap(result.reorderCountMap)
-      setCartKeySet(cartKeys)
+      setCartQtyMap(cartQty)
       setFulfillmentReady(true)
     } catch (err) {
       console.error('[PersonalOrder] fulfillment 조회 실패:', err)
     }
   }, [getUserInfo])
 
+  // ── DB 에서 화면 자료 읽기 — 처음 들어올 때, 그리고 서버가 자료를 바꾼 뒤 ──
+  //   쿠팡을 부르지 않고 DB 에 저장된 값만 다시 읽는다 ([주문 업데이트] 와 다르다).
+  //   자동 주문([자동 설정])은 서버가 주문 상태 · 바코드를 바꾸므로, 실행이 끝나면 이 함수로 표를 맞춘다
+  //   — 그대로 두면 이미 상품준비중이 된 줄이 결제완료로 보인다. 선택도 비운다(줄의 상태가 달라졌으므로).
+  const reloadFromDb = useCallback(async () => {
+    const { userId } = getUserInfo()
+    if (!userId) return
+    setLoading(true)
+    try {
+      // DB 주문 조회 + Storage 송장 파일 목록 + xlsx 운송장 번호 + 재고 (병렬)
+      const [data, invIds, trkMap, notes, stkMap] = await Promise.all([
+        fetchPersonalOrders(userId),
+        fetchInvoiceOrderIds(userId),
+        fetchTrackingNumbers(userId),
+        fetchOrderNotes(userId),
+        StockService.getStockQtyByBarcode(userId),
+      ])
+      setItems(data)
+      setInvoiceOrderIds(invIds)
+      setTrackingMap(trkMap)
+      setNoteMap(notes)
+      setStockMap(stkMap)
+      setSelectedIds(new Set())
+      await loadFulfillmentData(data)
+    } catch (err) {
+      console.error('데이터 로드 실패:', err)
+    } finally {
+      setLoading(false)
+    }
+  }, [getUserInfo, loadFulfillmentData])
+
   // ── 초기 데이터 로드 ──────────────────────────────────────────
   useEffect(() => {
-    const loadData = async () => {
-      const { userId } = getUserInfo()
-      if (!userId) return
-      setLoading(true)
-      try {
-        // DB 주문 조회 + Storage 송장 파일 목록 + xlsx 운송장 번호 + 재고 (병렬)
-        const [data, invIds, trkMap, notes, stkMap] = await Promise.all([
-          fetchPersonalOrders(userId),
-          fetchInvoiceOrderIds(userId),
-          fetchTrackingNumbers(userId),
-          fetchOrderNotes(userId),
-          StockService.getStockQtyByBarcode(userId),
-        ])
-        setItems(data)
-        setInvoiceOrderIds(invIds)
-        setTrackingMap(trkMap)
-        setNoteMap(notes)
-        setStockMap(stkMap)
-        await loadFulfillmentData(data)
-      } catch (err) {
-        console.error('데이터 로드 실패:', err)
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadData()
-  }, [getUserInfo, loadFulfillmentData])
+    void reloadFromDb()
+  }, [reloadFromDb])
 
   // ── 재고 다시 읽기 — [재고처리] 로 재고를 바꾼 뒤 표의 재고 수량 · 출고준비 요약을 맞춘다 ──
   const refreshStockMap = useCallback(async () => {
@@ -1087,7 +1100,7 @@ export function usePersonalOrder() {
     let dupRows: PersonalOrderRow[] = []
     try {
       const orderIds = Array.from(new Set(targetRows.map((r) => r.order_id).filter(Boolean)))
-      const pendingCartKeys = await fetchOrderCartKeys(orderIds, orderUserId, ['NEW', 'ORDER'])
+      const pendingCartKeys = await fetchOrderCartKeys(orderIds, orderUserId, PENDING_CART_STATUSES)
       dupRows = targetRows.filter((r) => {
         const st = getRowStatus(r)
         if (st !== 'none' && st !== 'red') return true
@@ -1241,7 +1254,7 @@ export function usePersonalOrder() {
       const codes = selectedTabs.size > 0
         ? new Set(Array.from(selectedTabs).map((t) => STATUS_REVERSE_MAP[t]).filter(Boolean))
         : null
-      const fulfillmentMaps = { aggMap, itemAggMap, orderItemsMap, cartKeys: cartKeySet }
+      const fulfillmentMaps = { aggMap, itemAggMap, orderItemsMap, cartKeys: cartKeySet, cartQtyMap }
       const includeExtraShip = !codes || codes.has(EXTRA_SHIP_TAB_STATUS)
       const demands: OutboundDemand[] = items
         .filter((r) => {
@@ -1292,7 +1305,7 @@ export function usePersonalOrder() {
     } finally {
       setOutboundLoading(false)
     }
-  }, [getUserInfo, items, selectedTabs, aggMap, itemAggMap, orderItemsMap, cartKeySet, fulfillmentReady])
+  }, [getUserInfo, items, selectedTabs, aggMap, itemAggMap, orderItemsMap, cartKeySet, cartQtyMap, fulfillmentReady])
 
   // ── 출고준비 모달의 재고 요약 (페이지에 읽어 둔 재고 — 바코드 종류 · 수량 합, 수량 > 0 만) ──
   const stockSummary = useMemo(() => {
@@ -2124,6 +2137,7 @@ export function usePersonalOrder() {
     trackingMap,
     stockMap,
     refreshStockMap,
+    reloadFromDb,
     // 송장 통합 업로드 모달
     invoiceUploadModalOpen,
     setInvoiceUploadModalOpen,

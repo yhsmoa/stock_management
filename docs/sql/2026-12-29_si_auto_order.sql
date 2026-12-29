@@ -42,8 +42,10 @@ comment on column si_auto_order_settings.run_time is '실행 시각 (한국 시�
 
 -- ── ② 실행 기록 — 실행 1회 = 1행 ────────────────────────────────────
 --   started_by    : SCHEDULE(정해 둔 시각) · MANUAL([지금 실행])
---   scheduled_for : SCHEDULE 일 때 그 실행 칸의 시각. (user_id, scheduled_for) 가 유일해서
+--   scheduled_for : SCHEDULE 일 때 그 실행 칸의 시각. 실패가 아닌 행은 (user_id, scheduled_for) 가 유일해서
 --                   서버가 다시 시작돼도 같은 칸을 두 번 돌리지 않는다.
+--                   실패(FAILED — 끊김 포함)로 끝난 행은 유일 조건에서 빠진다 → 같은 칸을 다시 돌릴 수 있다
+--                   (몇 번 · 얼마 뒤에 다시 돌리는지는 autoOrderRules.canStartSlot).
 --   status        : RUNNING → SUCCESS(끝까지) · PARTIAL(일부만 — message 에 무엇이 빠졌는지) · FAILED
 --   step          : 지금(또는 멈춘) 단계 이름 — 화면 표시용
 --   heartbeat_at  : 실행 중 30초마다 갱신. RUNNING 인데 오래 멈춰 있으면 끊긴 것으로 보고 FAILED 로 바꾼다.
@@ -74,13 +76,15 @@ create table if not exists si_auto_order_runs (
 );
 
 comment on table  si_auto_order_runs               is '개인주문 자동 주문 실행 기록 (실행 1회 = 1행)';
-comment on column si_auto_order_runs.scheduled_for is '예약 실행의 실행 칸 시각 — (user_id, scheduled_for) 유일';
+comment on column si_auto_order_runs.scheduled_for is '예약 실행의 실행 칸 시각 — 실패가 아닌 행은 (user_id, scheduled_for) 유일';
 comment on column si_auto_order_runs.result        is '단계별 건수 (AutoOrderResult)';
 
--- 같은 실행 칸은 한 번만
+-- 같은 실행 칸은 한 번만 — 실패한 실행은 세지 않는다 (다시 돌릴 수 있게)
+--   처음 만든 인덱스는 실패한 행까지 막았다 (2026-12-30 에 조건을 바꿨다 — 그래서 지우고 다시 만든다).
+drop index if exists si_auto_order_runs_slot_uq;
 create unique index if not exists si_auto_order_runs_slot_uq
   on si_auto_order_runs (user_id, scheduled_for)
-  where scheduled_for is not null;
+  where scheduled_for is not null and status <> 'FAILED';
 
 -- 계정당 실행 중은 하나만
 create unique index if not exists si_auto_order_runs_running_uq

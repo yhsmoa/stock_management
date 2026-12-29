@@ -123,6 +123,39 @@ export const SLOT_GRACE_MS = 60 * 60 * 1000
 /** 실행 중인데 이 시간 넘게 갱신이 없으면 끊긴 것으로 본다 (서버는 30초마다 갱신한다) */
 export const RUN_STALE_MS = 10 * 60 * 1000
 
+// ── 실패한 예약 실행 다시 돌리기 ──────────────────────────────────
+//   예약 실행이 실패(FAILED — 끊김 포함)로 끝나면 같은 실행 칸을 다시 돌린다.
+//   DB 가 잠깐 안 닿았거나 배포로 도중에 끊긴 것 때문에 그날 실행이 통째로 빠지지 않게 하려는 것이다.
+//   (주문확인까지 하고 끊기면 다음 예약일까지 카트가 안 만들어진다.)
+//   다시 돌려도 안전하다 — 주문확인은 결제완료에만 듣고, 이미 카트에 담긴 줄은 다시 담지 않는다.
+//   끝까지 갔거나(SUCCESS) 일부만 된(PARTIAL) 칸은 다시 돌리지 않는다.
+/** 한 실행 칸을 돌리는 최대 횟수 (처음 1 + 다시 2) */
+export const SLOT_MAX_ATTEMPTS = 3
+/** 실패한 뒤 다시 돌리기까지 기다리는 시간 */
+export const SLOT_RETRY_GAP_MS = 5 * 60 * 1000
+
+/** 한 실행 칸의 지난 실행 (si_auto_order_runs 에서 그 칸의 행) */
+export interface SlotAttempt {
+  status: AutoOrderRunStatus
+  finished_at: string | null
+}
+
+/**
+ * 이 실행 칸을 지금 (다시) 돌려도 되는가.
+ *   · 지난 실행이 없으면 돌린다
+ *   · 실행 중이거나 끝까지 · 일부만 된 실행이 있으면 돌리지 않는다
+ *   · 전부 실패였으면: SLOT_MAX_ATTEMPTS 미만이고, 마지막 실패에서 SLOT_RETRY_GAP_MS 가 지났을 때만
+ * 최종 판정은 DB 의 유일 조건이 한다 (실패가 아닌 행이 있으면 같은 칸에 새 행이 안 들어간다).
+ */
+export function canStartSlot(attempts: readonly SlotAttempt[], nowMs: number): boolean {
+  if (attempts.length === 0) return true
+  if (attempts.some((a) => a.status !== AUTO_ORDER_RUN_STATUS.FAILED)) return false
+  if (attempts.length >= SLOT_MAX_ATTEMPTS) return false
+  const lastFinishedMs = Math.max(...attempts.map((a) => (a.finished_at ? Date.parse(a.finished_at) : NaN)))
+  // 끝난 시각을 읽을 수 없으면 기다리지 않는다 (실패 행에는 항상 끝난 시각이 있다 — DB 제약)
+  return !Number.isFinite(lastFinishedMs) || nowMs - lastFinishedMs >= SLOT_RETRY_GAP_MS
+}
+
 /** 설정 (si_auto_order_settings 한 행에서 규칙이 쓰는 칸) */
 export interface AutoOrderSchedule {
   enabled: boolean
@@ -188,7 +221,7 @@ function slotOfDay(schedule: AutoOrderSchedule, nowMs: number, dayOffset: number
  * 지금 실행해야 하는 실행 칸 (없으면 null).
  *   · 켜져 있고, 지난 지 SLOT_GRACE_MS 이내인 칸 (자정을 넘긴 직후면 어제의 칸도 본다)
  *   · 설정을 저장하기 전의 칸은 돌리지 않는다 — 09:05 에 '09:00' 으로 저장했다고 바로 돌지 않게
- * 같은 칸을 이미 돌렸는지는 DB(si_auto_order_runs 의 유일 조건)가 가른다.
+ * 같은 칸을 이미 돌렸는지는 canStartSlot + DB(si_auto_order_runs 의 유일 조건)가 가른다.
  */
 export function dueSlotAt(schedule: AutoOrderSchedule, nowMs: number): Date | null {
   if (!schedule.enabled) return null
@@ -280,7 +313,11 @@ export interface AutoOrderPlan {
 
 export interface AutoOrderPlanInput {
   rows: readonly PersonalOrderRow[]
-  /** fetchFulfillmentData 결과 + cartKeys = 장바구니(NEW) · 주문대기(ORDER) 카트의 키 */
+  /**
+   * fetchFulfillmentData 결과 + 카트(PENDING_CART_STATUSES — 장바구니 · 주문대기)에 담긴 줄.
+   * cartQtyMap(담긴 수량)을 꼭 같이 넣는다 — 없으면 "재고 1 + 카트 2" 줄이 전부 채워진 것으로 보여
+   * 그 줄 몫의 재고가 다음 실행에서 다른 줄에 또 배정된다.
+   */
   maps: FulfillmentMaps
   /** 바코드 → 쓸 수 있는 재고 (재고 − 출고 카트 예약, 0 이상) */
   stockByBarcode: ReadonlyMap<string, number>
@@ -318,7 +355,13 @@ export function planAutoOrder(input: AutoOrderPlanInput): AutoOrderPlan {
     const remaining = remainingQtyOf(row)
     if (remaining <= 0) continue
     const state = deriveFulfillmentState(row.order_id, row.vendor_item_id, row.shipping_count ?? 0, input.maps)
-    const needQty = Math.max(remaining - state.coveredUnits, 0)
+    // 중국 주문 · 카트로 채워지지 않는 수량 — 주문 전체(주문 − 취소) 기준으로 센다.
+    //   coveredUnits 가 주문 전체 수량 기준이라, 추가발송 줄도 전체에서 빼야 맞다
+    //   (예: 5개 주문 · 중국 주문 3개(이미 출고) · 추가발송 2 → 5 − 3 = 2 가 모자란다. 2 − 3 으로 세면 0 이 된다).
+    //   추가발송 줄은 그중 아직 안 나간 수량(remaining)까지만 필요하다.
+    const totalQty = Math.max((row.shipping_count ?? 0) - (row.cancel_count ?? 0), 0)
+    const uncoveredQty = Math.max(totalQty - state.coveredUnits, 0)
+    const needQty = Math.min(remaining, uncoveredQty)
     if (needQty > 0) demands.push({ row, needQty, status: state.status })
   }
   demands.sort((a, b) =>

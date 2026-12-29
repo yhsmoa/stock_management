@@ -89,6 +89,7 @@ const PersonalOrder: React.FC = () => {
     barcodeLoading,
     stockMap,
     refreshStockMap,
+    reloadFromDb,
     // 송장 통합 업로드 모달
     invoiceUploadModalOpen,
     setInvoiceUploadModalOpen,
@@ -152,7 +153,8 @@ const PersonalOrder: React.FC = () => {
   const shipmentStop = useShipmentStop(items, getSelectedRows, getUserId, applyShipmentStopped, handleUpdate)
 
   // ── [장바구니] › [자동 설정] — 요일 · 시각에 서버가 자동으로 주문 (설정 · 실행 기록 창) ──
-  const autoOrder = useAutoOrderSettings(getUserId)
+  //   실행이 끝나면 표를 DB 값으로 다시 읽는다 (서버가 주문 상태 · 바코드를 바꿨으므로)
+  const autoOrder = useAutoOrderSettings(getUserId, reloadFromDb)
 
   // ── 셀 선택(엑셀 UX): 1클릭 → 셀 활성, Ctrl+C → 텍스트 복사 ─────
   const [focusedCell, setFocusedCell] = useState<{ rowKey: string; colKey: string } | null>(null)

@@ -52,13 +52,28 @@ export function makeFulfillmentKey(orderId: string, optionId: string | null | un
 // ── fulfillment 상태 (개인주문 '상태' 열 = 색 점) ─────────────────
 export type FulfillmentStatus = 'shipped' | 'green' | 'red' | 'gray' | 'multi' | 'cart' | 'none'
 
-/** deriveFulfillmentStatus 입력 — fetchFulfillmentData + fetchOrderCartKeys 결과 */
+/** deriveFulfillmentStatus 입력 — fetchFulfillmentData + fetchOrderCartKeys(또는 fetchOrderCartQty) 결과 */
 export interface FulfillmentMaps {
   aggMap: Map<string, FulfillmentAgg>          // 복합 키 → 합산 집계 (표 숫자 열용)
   itemAggMap: Map<string, FulfillmentAgg>      // ft_order_items.id → 행별 집계 (판정용)
   orderItemsMap: Map<string, OrderItemDetail[]>
   cartKeys: Set<string>
+  /**
+   * 카트에 담긴 수량 (복합 키 → 수량, fetchOrderCartQty). 주면 '카트' 줄의 coveredUnits 가 그 수량이 된다.
+   *   자동 주문은 창고 재고만큼 빼고 담는다 — 수량 3인 줄이 "재고 1 + 카트 2" 일 수 있다.
+   *   그 줄을 "카트에 있으니 3개 다 채워진다" 로 보면, 그 줄 몫의 재고 1개가 다른 줄에 또 배정된다.
+   *   안 주면 예전처럼 필요 수량 전부가 담긴 것으로 본다 (색 점만 필요한 화면).
+   */
+  cartQtyMap?: ReadonlyMap<string, number>
 }
+
+/**
+ * '카트에 담겨 있다' 로 보는 카트 상태 — 장바구니(NEW) · 주문대기(ORDER).
+ *   개인주문 화면(🛒 · 미주문 필터 · 출고준비)과 서버 자동 주문이 같은 기준을 쓴다.
+ *   자동 주문이 만든 카트는 사람이 [주문] 을 누를 때까지 장바구니(NEW)에 있으므로,
+ *   NEW 를 빼면 방금 담은 줄이 화면에서 '미주문' 으로 보여 재고가 또 배정되거나 다시 담긴다.
+ */
+export const PENDING_CART_STATUSES: readonly string[] = ['NEW', 'ORDER']
 
 /**
  * 주문행의 fulfillment 상태(색 점) 판정 — 순수 함수
@@ -105,7 +120,8 @@ export interface FulfillmentState {
    * 중국 주문(ft_order_items)으로 채워지는(이미 들어왔거나 앞으로 들어올) 수량 — 0 ~ qty
    *   - 미주문(none) · 전량취소(red) = 0
    *   - 미발송 · 포장완료 · 출고완료 = 유효 수량(구매 − 취소, qty 이내) — 일부 취소면 qty 보다 작다
-   *   - 카트(곧 주문됨) · 확인 필요(multi, 판단 불가) = qty 로 본다 — 모자란 것으로 잘못 보지 않게
+   *   - 카트(곧 주문됨) = 카트에 담긴 수량(cartQtyMap 을 줬을 때, qty 이내). 안 줬으면 qty
+   *   - 확인 필요(multi, 판단 불가) = qty 로 본다 — 모자란 것으로 잘못 보지 않게
    *   개인주문 [출고준비] '재고 — 미주문건만' 이 qty − coveredUnits 만큼만 재고를 배정한다.
    */
   coveredUnits: number
@@ -126,9 +142,11 @@ export function deriveFulfillmentState(
   const key = makeFulfillmentKey(orderId, vendorItemId)
 
   const itemsForKey = maps.orderItemsMap.get(key)
-  // ft_order_items 매칭 없음 → ORDER 카트에 있으면 '카트', 아니면 '미주문'
+  // ft_order_items 매칭 없음 → 카트에 있으면 '카트', 아니면 '미주문'
   if (!itemsForKey || itemsForKey.length === 0) {
-    return maps.cartKeys.has(key) ? result('cart', need) : result('none', 0)
+    if (!maps.cartKeys.has(key)) return result('none', 0)
+    // 카트에 담긴 수량을 알면 그만큼만 채워지는 것으로 본다 (모자란 만큼은 재고 몫)
+    return result('cart', maps.cartQtyMap?.get(key) ?? need)
   }
 
   // ── 구성품(set_seq)별 합산 ─────────────────────────────────────
@@ -347,7 +365,7 @@ export async function fetchFulfillmentDataWith(
 
 // ══════════════════════════════════════════════════════════════════
 // 카트(ORDER) 매칭 키 조회
-//   - ft_carts.status = 'ORDER' 인 카트의 ft_cart_items 를
+//   - 지정한 상태(ft_carts.status)의 카트에 담긴 ft_cart_items 를
 //     fulfillment 와 동일한 복합 키(personal_order_no|vendor_option_id)로 매핑.
 //   - 개인주문 행이 '미주문(none)' 이면서 이 키에 해당하면 '카트(🛒)' 로 표시.
 //   - 매칭 근거: sendPersonalOrdersPre 가 personal_order_no ← order_id,
@@ -355,20 +373,23 @@ export async function fetchFulfillmentDataWith(
 // ══════════════════════════════════════════════════════════════════
 
 /**
- * status='ORDER' 카트에 담긴 개인주문 행의 복합 키 집합 조회
+ * 지정한 상태의 카트에 담긴 개인주문 행 — 복합 키 → 담긴 수량
+ *
+ * 수량은 세트 대표행(set_seq 가 없거나 1)의 order_qty 만 더한다 — 세트는 구성품마다 행이 있고
+ * 구성품 수량이 모두 같아서, 전부 더하면 구성품 수만큼 부풀려진다. 같은 줄이 여러 카트에 있으면 합친다.
  *
  * @param orderIds     - coupang_personal_orders.order_id 배열 (현재 로드된 주문)
  * @param orderUserId  - purchase_agent ft_users.id (= si_users.order_user_id)
- * @param statuses     - 대상 카트 상태 (기본 ['ORDER']=주문대기. 전송 중복 검사 시 ['NEW','ORDER'])
- * @returns Set<`${personal_order_no}|${vendor_option_id ?? ''}`>
+ * @param statuses     - 대상 카트 상태 (기본 ['ORDER']=주문대기. 담긴 줄 전부는 PENDING_CART_STATUSES)
+ * @returns Map<`${personal_order_no}|${vendor_option_id ?? ''}`, 수량>
  */
-export async function fetchOrderCartKeysWith(
+export async function fetchOrderCartQtyWith(
   db: SupabaseClient,
   orderIds: string[],
   orderUserId: string,
-  statuses: string[] = ['ORDER'],
-): Promise<Set<string>> {
-  const keys = new Set<string>()
+  statuses: readonly string[] = ['ORDER'],
+): Promise<Map<string, number>> {
+  const keys = new Map<string, number>()
   if (!orderUserId || orderIds.length === 0) return keys
 
   // ── 1) 대상 상태 카트 id 조회 (전 구간 페이지네이션 루프) ──
@@ -378,7 +399,7 @@ export async function fetchOrderCartKeysWith(
     const { data, error } = await (db.from('ft_carts') as any)
       .select('id')
       .eq('user_id', orderUserId)
-      .in('status', statuses)
+      .in('status', [...statuses])
       .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1)
     if (error) {
@@ -401,7 +422,7 @@ export async function fetchOrderCartKeysWith(
     let pageFrom = 0
     while (true) {
       const { data, error } = await (db.from('ft_cart_items') as any)
-        .select('personal_order_no, vendor_option_id')
+        .select('personal_order_no, vendor_option_id, order_qty, set_seq')
         .eq('user_id', orderUserId)
         .in('cart_id', chunk)
         .order('id', { ascending: true })
@@ -413,11 +434,16 @@ export async function fetchOrderCartKeysWith(
       const rows = (data ?? []) as {
         personal_order_no: string | null
         vendor_option_id: string | null
+        order_qty: number | null
+        set_seq: number | null
       }[]
       for (const ci of rows) {
         if (!ci.personal_order_no) continue
         if (!orderIdSet.has(ci.personal_order_no)) continue
-        keys.add(makeFulfillmentKey(ci.personal_order_no, ci.vendor_option_id))
+        const key = makeFulfillmentKey(ci.personal_order_no, ci.vendor_option_id)
+        // 세트 구성품(set_seq 2 이상)은 키만 잡고 수량은 더하지 않는다
+        const isLeadRow = ci.set_seq == null || ci.set_seq === 1
+        keys.set(key, (keys.get(key) ?? 0) + (isLeadRow ? Math.max(ci.order_qty ?? 0, 0) : 0))
       }
       if (rows.length < PAGE_SIZE) break
       pageFrom += PAGE_SIZE
@@ -425,4 +451,17 @@ export async function fetchOrderCartKeysWith(
   }
 
   return keys
+}
+
+/**
+ * 지정한 상태의 카트에 담긴 개인주문 행의 복합 키 집합 (수량이 필요 없을 때)
+ * @returns Set<`${personal_order_no}|${vendor_option_id ?? ''}`>
+ */
+export async function fetchOrderCartKeysWith(
+  db: SupabaseClient,
+  orderIds: string[],
+  orderUserId: string,
+  statuses: readonly string[] = ['ORDER'],
+): Promise<Set<string>> {
+  return new Set((await fetchOrderCartQtyWith(db, orderIds, orderUserId, statuses)).keys())
 }

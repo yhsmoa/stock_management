@@ -8,16 +8,25 @@
    - 개발 서버(Vite)에서는 돌지 않는다. 쿠팡은 등록된 주소(Railway)만 받고,
      개발 PC 가 운영 DB 에 대고 주문확인 · 장바구니를 만들면 안 되기 때문이다 (autoOrderProxy.ts 가 안내만 한다).
    - 같은 계정이 두 번 겹쳐 돌지 않는 것은 DB 의 유일 조건이 보장한다 (autoOrderStore.insertRun).
+   - 실패로 끝난 예약 실행(끊김 포함)은 간격을 두고 몇 번 더 돌린다 (autoOrderRules.canStartSlot).
    ================================================================ */
 
 import { readGatewayConfig } from '../auth/dbGateway'
 import {
   AUTO_ORDER_STARTED_BY,
   AUTO_ORDER_STEPS,
+  canStartSlot,
   dueSlotAt,
 } from '../../shared/autoOrderRules'
 import { runAutoOrder, type AutoOrderContext, type AutoOrderLogger, type CoupangOrderApi } from './autoOrderRunner'
-import { createServerDb, failStaleRuns, fetchEnabledSettings, insertRun } from './autoOrderStore'
+import {
+  createServerDb,
+  failStaleRuns,
+  fetchEnabledSettings,
+  fetchSetting,
+  fetchSlotAttempts,
+  insertRun,
+} from './autoOrderStore'
 import { readPurchaseAgentConfig } from './purchaseAgentClient'
 
 // ── 상수 ──────────────────────────────────────────────────────────
@@ -78,10 +87,16 @@ export function createAutoOrder(deps: AutoOrderDeps): AutoOrderService {
       const now = Date.now()
       await failStaleRuns(context.db, now)
       const settings = await fetchEnabledSettings(context.db)
-      for (const setting of settings) {
-        const slot = dueSlotAt(setting, Date.now())
-        if (!slot) continue
-        // 이미 돌린 칸이거나 그 계정이 실행 중이면 null — 건너뛴다
+      for (const listed of settings) {
+        if (!dueSlotAt(listed, Date.now())) continue
+        // 앞 계정이 도는 동안(몇 분) 이 계정의 설정이 꺼지거나 시각이 바뀌었을 수 있다 — 시작 직전에 다시 읽는다
+        const setting = await fetchSetting(context.db, listed.user_id)
+        const slot = setting ? dueSlotAt(setting, Date.now()) : null
+        if (!setting || !slot) continue
+        // 이 칸을 이미 돌렸으면 건너뛴다. 실패로 끝난 칸은 간격을 두고 몇 번 더 돌린다 (canStartSlot)
+        const attempts = await fetchSlotAttempts(context.db, setting.user_id, slot)
+        if (!canStartSlot(attempts, Date.now())) continue
+        // 그사이 다른 실행이 끼어들었으면(같은 칸 · 그 계정이 실행 중) null — 건너뛴다
         const runId = await insertRun(context.db, {
           userId: setting.user_id,
           startedBy: AUTO_ORDER_STARTED_BY.SCHEDULE,
