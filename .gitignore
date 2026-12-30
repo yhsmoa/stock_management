@@ -13,3 +13,6 @@ release
 
 # Claude Code session data
 .claude
+
+# 쿠팡 하루 판매 엑셀 원본 (scripts/coupang-daily-sales)
+data/
