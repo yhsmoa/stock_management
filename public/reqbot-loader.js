@@ -5,7 +5,8 @@
 // 고칠 때는 원본을 고친 뒤 세 사이트에 다시 복사한다.
 //
 // 채팅창 자체는 챗봇 서버의 화면을 iframe 으로 띄운다 — 그 화면은 이 사이트의 쿠키 · 저장값 ·
-// 화면 내용에 접근할 수 없다. 이 파일이 넘겨주는 것은 서명된 토큰과 현재 주소뿐이다.
+// 화면 내용에 접근할 수 없다. 이 파일이 넘겨주는 것은 서명된 토큰, 현재 주소, 그리고 화면의 "이름표"
+// (제목 · 탭 · 버튼 이름 · 표 머리글 · 입력칸 이름)뿐이다. 표 안의 값과 입력칸에 적힌 값은 넘기지 않는다.
 //
 // 쓰는 법:
 //   ReqBot.init({
@@ -63,8 +64,53 @@
     return lang === 'zh' ? 'zh' : 'ko';
   }
 
+  // ── 화면의 이름표 ──
+  //   챗봇이 "지금 화면에 무엇이 있는지" 알 수 있게 이름만 모은다 (설명서에 빠진 항목을 메운다).
+  //   값은 모으지 않는다: 표의 칸(td) · 입력칸에 적힌 값은 읽지 않고, 숫자가 길게 이어진 글(주문번호 · 전화번호 ·
+  //   바코드)이나 @ 가 든 글, 긴 글은 버린다.
+  var SCREEN_PARTS = [
+    { key: 'headings', selector: 'h1,h2,h3,[role="heading"]', max: 15 },
+    { key: 'tabs', selector: '[role="tab"],[aria-selected]', max: 30 },
+    { key: 'columns', selector: 'th,[role="columnheader"]', max: 80 },
+    { key: 'buttons', selector: 'button,[role="button"],input[type="button"],input[type="submit"]', max: 80 },
+    { key: 'fields', selector: 'label,input[placeholder],textarea[placeholder]', max: 40 },
+  ];
+  var LABEL_MAX_CHARS = 30;
+  var LOOKS_LIKE_DATA = /\d{5,}|@/;
+
+  function labelOf(el) {
+    var text = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
+      ? (el.getAttribute('placeholder') || (el.type === 'button' || el.type === 'submit' ? el.value : ''))
+      : (el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '');
+    text = String(text).replace(/\s+/g, ' ').trim();
+    if (!text || text.length > LABEL_MAX_CHARS || LOOKS_LIKE_DATA.test(text)) return '';
+    return text;
+  }
+
+  function collectScreen() {
+    var screen = {};
+    try {
+      SCREEN_PARTS.forEach(function (part) {
+        var seen = {};
+        var list = [];
+        var nodes = document.querySelectorAll(part.selector);
+        for (var i = 0; i < nodes.length && list.length < part.max; i++) {
+          var el = nodes[i];
+          if (el === button || (panel && panel.contains(el))) continue;   // 챗봇 자신의 버튼
+          if (!el.getClientRects().length) continue;                       // 화면에 안 보이는 것
+          var text = labelOf(el);
+          if (!text || seen[text]) continue;
+          seen[text] = true;
+          list.push(text);
+        }
+        if (list.length) screen[part.key] = list;
+      });
+    } catch (e) { /* 화면을 읽지 못해도 대화는 된다 */ }
+    return screen;
+  }
+
   function currentPage() {
-    return { path: location.pathname, title: document.title };
+    return { path: location.pathname, title: document.title, screen: collectScreen() };
   }
 
   // ── 토큰 ──
@@ -247,6 +293,11 @@
     applyVisibility();
     window.addEventListener('message', onMessage);
     window.addEventListener('resize', placeButton);
+    // 채팅창을 누르면(글을 쓰려고 하면) 이 창의 초점이 틀 안으로 넘어간다 — 그때의 화면을 다시 알려 준다
+    // (같은 주소에서 탭을 바꾸거나 창을 띄운 경우)
+    window.addEventListener('blur', function () {
+      if (isOpen && frame && document.activeElement === frame) toFrame({ type: 'reqbot:page', page: currentPage() });
+    });
   }
 
   // 토큰을 받아 버튼을 켠다. 못 받으면(로그인 전 · 기능 꺼짐) 버튼을 만들지 않거나 숨긴다.
