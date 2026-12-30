@@ -4,6 +4,7 @@
    - coupangProxy.ts · qzSignProxy.ts (Vite 전용)의 로직을 CommonJS로 재구현
    - AI 답변은 ai/inquiryReplyAi.js 를 aiProxy.ts 와 공용으로 쓴다 (라우트 껍데기만 여기)
    - 개인주문 자동 주문은 autoOrder/ (TS) 를 묶은 dist-server/autoOrder.cjs 를 쓴다 (맨 아래 절)
+   - 개선 요청 챗봇 토큰은 reqbot/reqbotToken.js 를 reqbotProxy.ts 와 공용으로 쓴다
    ================================================================ */
 
 const express = require('express')
@@ -11,6 +12,7 @@ const crypto = require('node:crypto')
 const path = require('node:path')
 const { generateInquiryReplies, AiRequestError } = require('./ai/inquiryReplyAi')
 const { createDbGateway, readGatewayConfig } = require('./auth/dbGateway')
+const { TOKEN_PATH: REQBOT_TOKEN_PATH, readReqbotConfig, createReqbotTokenHandler } = require('./reqbot/reqbotToken')
 
 const app = express()
 const PORT = process.env.PORT || 3000
@@ -1047,6 +1049,13 @@ app.post('/api/auto-order/run', (req, res) => {
   }
   autoOrder.handleRunNow(req, res)
 })
+
+// ══════════════════════════════════════════════════════════════════
+// 개선 요청 챗봇 — 로그인한 계정의 토큰 발급 (reqbot/reqbotToken.js)
+//   REQBOT_URL · REQBOT_SECRET 이 없으면 503 → 화면에 버튼이 생기지 않는다
+// ══════════════════════════════════════════════════════════════════
+
+app.all(REQBOT_TOKEN_PATH, createReqbotTokenHandler(readReqbotConfig(process.env)))
 
 // ══════════════════════════════════════════════════════════════════
 // 정적 파일 서빙 + SPA fallback

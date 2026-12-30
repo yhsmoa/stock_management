@@ -6,6 +6,7 @@ import { qzSignProxyPlugin } from './src/server/qzSignProxy'
 import { aiProxyPlugin } from './src/server/aiProxy'
 import { dbGatewayProxyPlugin } from './src/server/dbGatewayProxy'
 import { autoOrderProxyPlugin } from './src/server/autoOrderProxy'
+import { reqbotProxyPlugin } from './src/server/reqbotProxy'
 
 // React 애플리케이션용 설정
 export default defineConfig({
@@ -18,6 +19,8 @@ export default defineConfig({
     aiProxyPlugin(),
     // 개인주문 자동 주문 — 개발 서버는 안내만 (실행은 운영 서버)
     autoOrderProxyPlugin(),
+    // 개선 요청 챗봇 토큰 (로그인 확인 뒤)
+    reqbotProxyPlugin(),
   ],
   resolve: {
     alias: {
