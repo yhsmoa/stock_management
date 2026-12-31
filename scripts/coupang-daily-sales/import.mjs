@@ -9,6 +9,9 @@
    - **한 달이 지난 날짜만 넣는다** (2026-12-30 운영자 결정). 최근 날짜는 방문자 · 조회가
      늦게 확정되고 값이 더 바뀔 수 있어서다. 기준일 = 오늘(한국 날짜)에서 한 달 전.
    - 이미 넣은 날짜는 건너뛴다. 다시 받은 값으로 바꾸려면 --force.
+   - 끝나면 등록상품명을 채운다 (si_coupang_sales_fill_seller_names — 엑셀의 '상품명' 은 노출상품명이라
+     상품관리 · 사입관리의 등록상품명을 등록상품 ID 로 가져와 옵션 표에 적어 둔다. 판매데이터 화면이 읽는다).
+     넣은 날짜가 없어도 돈다 — 그사이 상품관리에서 바뀐 이름을 반영하려고 다시 돌릴 수 있다.
 
    쓰는 법:
      node scripts/coupang-daily-sales/import.mjs <계정> [--from 2025-12-01] [--to 2026-11-30] [--force] [--dry-run]
@@ -162,6 +165,14 @@ for (const date of rawDates) {
   } catch (err) {
     result.problems.push(`${date}: ${err.message}`)
   }
+}
+
+// ── 등록상품명 채우기 (docs/sql/2026-12-31_si_coupang_sales_search.sql ⓪) ──
+//   실패해도 넣은 판매 값은 그대로다 — 화면이 노출상품명으로 대신 보여 줄 뿐이라 문제로만 알린다
+if (!dryRun) {
+  const { data, error } = await db.rpc('si_coupang_sales_fill_seller_names', { p_user_id: userId })
+  if (error) result.problems.push(`등록상품명 채우기 실패: ${error.message}`)
+  else console.log(`등록상품명 채움 ${data}개 옵션`)
 }
 
 console.log(`${dryRun ? '[확인만] ' : ''}넣음 ${result.done}일 · ${result.rows}행 / 이미 있음 ${result.skippedImported}일 / 기준일(${cutoff}) 뒤라 미룸 ${result.tooRecent.length}일`)

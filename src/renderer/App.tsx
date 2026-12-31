@@ -17,6 +17,7 @@ import Export from './pages/Export'
 import CoupangManagement from './pages/CoupangManagement'
 import PurchaseManagement from './pages/PurchaseManagement'
 import OutboundManagement from './pages/OutboundManagement'
+import SalesData from './pages/SalesData'
 import PersonalOrder from './pages/PersonalOrder'
 import ItemInfo from './pages/ItemInfo'
 import AnalysisManagement from './pages/AnalysisManagement'
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
       { path: '/coupang', element: <CoupangManagement /> },
       { path: '/personal-order', element: <PersonalOrder /> },
       { path: '/purchase-management', element: <PurchaseManagement /> },
+      { path: '/sales-data', element: <SalesData /> },
       { path: '/outbound-management', element: <OutboundManagement /> },
       { path: '/analysis-management', element: <AnalysisManagement /> },
       { path: '/item-info', element: <ItemInfo /> },

@@ -323,7 +323,7 @@ async function fetchExposedProductIds(userId: string, vendorItemIds: string[]): 
 }
 
 // ── 3) 노출상품 ID → 별점 (rk_coupang_info — 한 상품에 옵션 행이 여러 개라 1000행을 넘을 수 있어 페이지를 돈다) ──
-async function fetchRatingsByExposedProduct(exposedProductIds: string[]): Promise<Map<string, ProductRating>> {
+export async function fetchRatingsByExposedProduct(exposedProductIds: string[]): Promise<Map<string, ProductRating>> {
   const map = new Map<string, ProductRating>()
   for (const ids of chunk(exposedProductIds, IN_CHUNK_SIZE)) {
     for (let from = 0; ; from += BATCH_SIZE) {

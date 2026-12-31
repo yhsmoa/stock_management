@@ -97,6 +97,8 @@ const SECTIONS: Section[] = [
           { path: '/personal-order',      label: '개인주문' },
           { path: '/coupang',             label: '일반판매자 상품' },
           { path: '/purchase-management', label: '로켓그로스 사입' },
+          // 쿠팡 윙 '상품별 판매' 를 하루씩 받아 쌓아 둔 자료를 기간 · 검색어로 본다
+          { path: '/sales-data',          label: '판매데이터' },
           { path: '/outbound-management', label: '반출관리' },
         ],
       },

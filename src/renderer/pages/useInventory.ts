@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { StockService } from '../services/stockService'
 import { exportStocksToExcel } from '../services/stockExcelService'
+import { buildPageNumbers } from '../utils/pagination'
 import type { Stock, StockSearchFilters } from '../types/stock'
 
 // ── 상수 ──────────────────────────────────────────────────────────
@@ -40,17 +41,6 @@ const getUserId = (): string | null => {
 
 const hasAnyFilter = (f: StockSearchFilters) =>
   !!(f.searchKeyword.trim() || f.location.trim() || f.season.trim() || f.note.trim())
-
-// ── 페이지 번호 (1 … 4 5 6 … 20) ──────────────────────────────────
-const buildPageNumbers = (current: number, total: number): (number | 'ellipsis')[] => {
-  if (total <= 5) return Array.from({ length: total }, (_, i) => i + 1)
-  const pages: (number | 'ellipsis')[] = [1]
-  if (current > 3) pages.push('ellipsis')
-  for (let i = Math.max(2, current - 1); i <= Math.min(total - 1, current + 1); i++) pages.push(i)
-  if (current < total - 2) pages.push('ellipsis')
-  pages.push(total)
-  return pages
-}
 
 export function useInventory() {
   // ═══════════════════════════════════════════════════════════════

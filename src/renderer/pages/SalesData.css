@@ -1,0 +1,549 @@
+/* ================================================================
+   판매데이터 (SalesData) 전용 스타일 — 접두어 .sd-
+   - 화면 틀 · 표 · 버튼 · 페이지는 PurchaseManagement.css (purchase-*)
+     를 그대로 쓰고, 여기에는 판매데이터에만 필요한 규칙만 둔다.
+   - 색은 .sd-page 의 CSS 변수 (상세 창도 이 안에 그려지므로 같은 값을 쓴다).
+   ================================================================ */
+
+.sd-page {
+  --sd-text: #111827;
+  --sd-text-sub: #6B7280;
+  --sd-line: #E5E7EB;
+  --sd-line-soft: #EEF0F4;
+  --sd-accent: #4A8CF7;
+  /* 그래프 막대 — 한 가지 값만 그리므로 파랑 하나 */
+  --sd-bar: #257DE0;
+  --sd-bar-hover: #519CED;
+}
+
+/* ── 타이틀 옆: 받은 기간 ────────────────────────────────────── */
+.sd-coverage {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--sd-text-sub);
+}
+
+/* ── 안내 줄 (오류 · 알림) ───────────────────────────────────── */
+.sd-error-banner {
+  flex-shrink: 0;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #FCA5A5;
+  border-radius: 8px;
+  background: #FEF2F2;
+  color: #B91C1C;
+  font-size: 12px;
+}
+
+.sd-notice {
+  flex-shrink: 0;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid #FDE68A;
+  border-radius: 8px;
+  background: #FFFBEB;
+  color: #92400E;
+  font-size: 12px;
+}
+
+/* ── 툴바: 기간 · 묶는 기준 · 판매방식 ───────────────────────── */
+.sd-toolbar .sd-toolbar-group {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.sd-date-input {
+  padding: 3px 8px;
+  border: 1px solid #D1D5DB;
+  border-radius: 9999px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #374151;
+  background: #fff;
+  outline: none;
+  font-family: inherit;
+}
+.sd-date-input:focus {
+  border-color: var(--sd-accent);
+  box-shadow: 0 0 0 3px rgba(74, 140, 247, 0.14);
+}
+
+.sd-date-sep {
+  color: #9CA3AF;
+  font-size: 12px;
+}
+
+/* ── 조건에 맞는 전체의 합 (표 위 한 줄) ─────────────────────── */
+.sd-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  flex-shrink: 0;
+  padding: 0 2px 8px;
+  font-size: 12px;
+  color: var(--sd-text-sub);
+}
+.sd-summary strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sd-text);
+}
+.sd-summary-warn {
+  color: #92400E;
+}
+
+/* 다시 읽는 동안 — 틀은 그대로 두고 흐리게만 */
+.sd-refreshing {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+/* ── 표 ──────────────────────────────────────────────────────── */
+.sd-table-holder {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 고정 폭 열 합계가 커서, 좁은 화면에서는 상품명이 0 이 되지 않게 가로 스크롤 */
+.sd-table {
+  min-width: 1180px;
+}
+
+.purchase-table tbody tr.sd-row {
+  cursor: pointer;
+}
+.purchase-table tbody tr.sd-row-selected {
+  background-color: #f0f5ff;
+}
+
+.purchase-table td.sd-rank {
+  color: #9CA3AF;
+  font-variant-numeric: tabular-nums;
+}
+
+.purchase-table td.sd-id {
+  color: var(--sd-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 숫자 열 — 오른쪽 맞춤 · 같은 폭 숫자 */
+.purchase-table th.sd-num,
+.purchase-table td.sd-num {
+  text-align: right;
+  padding-right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.purchase-table td.sd-num-sorted {
+  font-weight: 600;
+  color: var(--sd-text);
+}
+
+/* 등록상품명을 찾지 못해 노출상품명으로 보여 주는 줄 */
+.sd-display-mark {
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--sd-line);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--sd-text-sub);
+}
+
+.sd-option-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--sd-line);
+  border-radius: 9999px;
+  font-size: 11px;
+  color: var(--sd-text-sub);
+}
+
+/* 정렬 머리글 — 글자처럼 보이는 버튼 */
+.sd-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sd-sort-btn:hover,
+.sd-sort-btn.active {
+  color: #1D4ED8;
+}
+.sd-sort-mark {
+  display: inline-block;
+  width: 9px;
+  font-size: 9px;
+}
+
+/* ================================================================
+   상세 창 — 오른쪽에서 열린다
+   ================================================================ */
+.sd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.sd-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  width: 34vw;
+  min-width: 600px;
+  max-width: 100vw;
+  height: 100%;
+  background: #fff;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
+}
+
+.sd-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--sd-line);
+}
+.sd-panel-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sd-text);
+}
+.sd-panel-close {
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  font-size: 16px;
+  color: var(--sd-text-sub);
+  cursor: pointer;
+}
+.sd-panel-close:hover {
+  color: var(--sd-text);
+}
+
+.sd-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px 28px;
+}
+
+/* ── 대상 (상품 · 옵션) ──────────────────────────────────────── */
+.sd-back-btn {
+  margin-bottom: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1D4ED8;
+  cursor: pointer;
+}
+/* 미니 사진 | 이름 · ID */
+.sd-target {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.sd-target-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 미니 사진 — 마우스를 올리면 .sd-thumb-preview 가 뜬다 */
+.sd-thumb {
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  background: #F9FAFB;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.sd-thumb-empty {
+  cursor: default;
+}
+.sd-thumb img,
+.sd-thumb-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* 크게 보기 (400 × 400 — 크기 · 위치는 SalesProductThumb 가 마우스에 맞춰 넣는다) */
+.sd-thumb-preview {
+  position: fixed;
+  z-index: 1100;
+  border: 1px solid var(--sd-line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 36px rgba(17, 24, 39, 0.22);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 등록상품명 — 누르면 쿠팡 상품 페이지 */
+.sd-target-link {
+  color: inherit;
+  text-decoration: none;
+}
+.sd-target-link:hover {
+  color: #1D4ED8;
+  text-decoration: underline;
+}
+
+/* 쿠팡 별점 — 이름 옆 */
+.sd-rating {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sd-text-sub);
+  white-space: nowrap;
+}
+.sd-rating strong {
+  color: var(--sd-text);
+}
+
+.sd-target-name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--sd-text);
+  word-break: keep-all;
+}
+.sd-target-display {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--sd-text-sub);
+  word-break: keep-all;
+}
+.sd-target-option {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+.sd-target-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--sd-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 기간 합계 4칸 ───────────────────────────────────────────── */
+.sd-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sd-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--sd-line);
+  border-radius: 10px;
+}
+.sd-tile-label {
+  font-size: 12px;
+  color: var(--sd-text-sub);
+}
+.sd-tile-value {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--sd-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd-tile-sub {
+  font-size: 11px;
+  color: var(--sd-text-sub);
+}
+
+/* ── 구역 머리 (제목 | 단위 고르기) ──────────────────────────── */
+.sd-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 6px;
+}
+.sd-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sd-text);
+}
+.sd-section-count {
+  margin-left: 4px;
+  font-weight: 500;
+  color: var(--sd-text-sub);
+}
+.sd-unit-toggle {
+  display: flex;
+  gap: 4px;
+}
+.sd-unit-toggle .purchase-filter-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sd-empty {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #9CA3AF;
+}
+
+/* ── 막대그래프 ──────────────────────────────────────────────── */
+.sd-chart {
+  position: relative;
+}
+.sd-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.sd-chart-grid {
+  stroke: var(--sd-line-soft);
+  stroke-width: 1;
+}
+.sd-chart-baseline {
+  stroke: #D1D5DB;
+  stroke-width: 1;
+}
+.sd-chart-tick {
+  fill: var(--sd-text-sub);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.sd-chart-bar {
+  fill: var(--sd-bar);
+}
+.sd-chart-bar.hover {
+  fill: var(--sd-bar-hover);
+}
+
+.sd-chart-tip {
+  position: absolute;
+  z-index: 1;
+  min-width: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.12);
+  font-size: 12px;
+  color: var(--sd-text-sub);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sd-chart-tip strong {
+  color: var(--sd-text);
+  font-variant-numeric: tabular-nums;
+}
+.sd-chart-tip-title {
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+.sd-chart-tip-main strong {
+  font-size: 15px;
+}
+.sd-chart-tip-row {
+  margin-top: 1px;
+}
+
+/* ── 상세 창 안의 작은 표 ────────────────────────────────────── */
+.sd-mini-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sd-mini-table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid #D5DBE6;
+  background: #EEF1F7;
+  font-weight: 600;
+  color: #3F4A5E;
+  text-align: right;
+  white-space: nowrap;
+}
+.sd-mini-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--sd-line-soft);
+  color: #374151;
+  text-align: right;
+  white-space: nowrap;
+}
+.sd-mini-table th.sd-mini-text,
+.sd-mini-table td.sd-mini-text {
+  text-align: left;
+}
+
+.sd-option-table td.sd-mini-text {
+  white-space: normal;
+  word-break: keep-all;
+  color: var(--sd-text);
+}
+.sd-option-row {
+  cursor: pointer;
+}
+.sd-option-row:hover {
+  background: #E6EEFD;
+}
+/* 판매방식 묶음의 머리 줄 — 그 방식의 합. 왼쪽 띠 색으로 두 묶음을 가른다 */
+.sd-mini-table .sd-option-group td {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  border-top: 1px solid #D5DBE6;
+  border-bottom: 1px solid #D5DBE6;
+  background: #F3F5F9;
+  font-weight: 700;
+  color: var(--sd-text);
+}
+.sd-mini-table .sd-option-group td.sd-mini-text {
+  box-shadow: inset 3px 0 0 0 #6B7280;
+}
+.sd-mini-table .sd-option-group-rg td.sd-mini-text {
+  box-shadow: inset 3px 0 0 0 var(--sd-bar);
+}
+/* 묶음 사이를 띄운다 */
+.sd-option-table tbody + tbody::before {
+  content: "";
+  display: block;
+  height: 12px;
+}
+.sd-option-group-count {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sd-text-sub);
+}
+.sd-option-table .sd-option-row td.sd-mini-text {
+  padding-left: 16px;
+}
+
+/* ── 검색 줄의 버튼 — 좁은 화면에서도 글자가 줄바꿈되지 않게 ───── */
+.sd-page .purchase-search-row .purchase-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
